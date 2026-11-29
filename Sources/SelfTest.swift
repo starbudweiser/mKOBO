@@ -13,6 +13,10 @@ enum SelfTest {
     }
 
     static func runIfRequested() {
+        if let i = CommandLine.arguments.firstIndex(of: "--selftest-mp3z"), CommandLine.arguments.count > i + 1 {
+            do { print("mp3z : \(try Store.flatAudioZip(URL(fileURLWithPath: CommandLine.arguments[i + 1])).path)") } catch { print("mp3z : ERREUR \(error.localizedDescription)") }
+            exit(0)
+        }
         if CommandLine.arguments.contains("--selftest-send") { Task { await runSend(); exit(0) } }
         if CommandLine.arguments.contains("--selftest") { Task { await run(); exit(0) } }
         if let path = arg("--capture") { capture(path) }

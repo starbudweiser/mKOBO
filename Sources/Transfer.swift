@@ -117,6 +117,13 @@ enum Naming {
         let t = s.components(separatedBy: bad).joined(separator: "-").trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: ".")))
         return String(t.prefix(110))
     }
+    /// Nom réduit à l'ASCII : le lecteur audio de la Kobo gère mal les caractères accentués.
+    static func ascii(_ s: String) -> String {
+        let spelled = s.replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: "—", with: "-").replacingOccurrences(of: "œ", with: "oe").replacingOccurrences(of: "æ", with: "ae")
+        let latin = (spelled.applyingTransform(.toLatin, reverse: false) ?? spelled).folding(options: .diacriticInsensitive, locale: nil)
+        let out = String(latin.unicodeScalars.filter { $0.isASCII }.map(Character.init)).trimmingCharacters(in: .whitespaces)
+        return out.isEmpty || out.hasPrefix(".") ? "audiobook" + out : out
+    }
     static func fileName(_ b: Book, ext: String) -> String {
         let base = Prefs.nameWithAuthor && !b.author.isEmpty ? "\(b.author) - \(b.title)" : b.title
         return clean(base) + "." + ext
@@ -140,17 +147,19 @@ extension Store {
             guard let p = Prefs.drivePath, FileManager.default.fileExists(atPath: p) else { throw JobError.noDrive }
             root = URL(fileURLWithPath: p, isDirectory: true)
         }
-        if Prefs.classifyByAuthor { root.appendPathComponent(Naming.clean(book.author.isEmpty ? L.t("job.unknownAuthor") : book.author), isDirectory: true) }
+        if Prefs.classifyByAuthor {
+            let author = Naming.clean(book.author.isEmpty ? L.t("job.unknownAuthor") : book.author)
+            root.appendPathComponent(dest == .kobo && book.kind == .audio ? Naming.ascii(author) : author, isDirectory: true)
+        }
         do { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) } catch { throw JobError.copy(error.localizedDescription) }
         return root
     }
 
     func send(to dest: Destination) {
         let picked = selection.values.sorted { $0.title < $1.title }
-        let eligible = picked.filter { dest == .drive || $0.koboCompatible }
-        guard !eligible.isEmpty else { return }
+        guard !picked.isEmpty else { return }
         jobs.removeAll { $0.stage == .done || $0.stage == .failed }
-        jobs += eligible.map { Job(book: $0, dest: dest) }
+        jobs += picked.map { Job(book: $0, dest: dest) }
         selection = [:]
         showJobs = true
         startRunner()
@@ -191,6 +200,37 @@ extension Store {
         return out
     }
 
+    /// Livre audio pour la Kobo : zip de MP3 à plat, noms sans accents, à renommer en .mp3z (lecteur non officiel de la liseuse).
+    nonisolated static func flatAudioZip(_ zip: URL) throws -> URL {
+        let fm = FileManager.default
+        let work = fm.temporaryDirectory.appendingPathComponent("mKOBO-mp3z-\(UUID().uuidString)", isDirectory: true)
+        let raw = work.appendingPathComponent("raw", isDirectory: true), flat = work.appendingPathComponent("flat", isDirectory: true)
+        defer { try? fm.removeItem(at: work) }
+        try fm.createDirectory(at: raw, withIntermediateDirectories: true)
+        try fm.createDirectory(at: flat, withIntermediateDirectories: true)
+        func tool(_ path: String, _ args: [String]) throws {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: path); p.arguments = args
+            try p.run(); p.waitUntilExit()
+            guard p.terminationStatus == 0 else { throw JobError.badFile }
+        }
+        try tool("/usr/bin/ditto", ["-x", "-k", zip.path, raw.path])
+        var tracks: [URL] = []
+        let en = fm.enumerator(at: raw, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        while let u = en?.nextObject() as? URL { if u.pathExtension.lowercased() == "mp3" { tracks.append(u) } }
+        tracks.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+        guard !tracks.isEmpty else { throw JobError.badFile }
+        var outputs: [String] = []
+        for (i, u) in tracks.enumerated() {
+            var dest = flat.appendingPathComponent(Naming.ascii(u.lastPathComponent))
+            if fm.fileExists(atPath: dest.path) { dest = flat.appendingPathComponent(String(format: "%03d-", i + 1) + dest.lastPathComponent) }
+            try fm.moveItem(at: u, to: dest); outputs.append(dest.path)
+        }
+        let out = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp3z")
+        try tool("/usr/bin/zip", ["-q", "-0", "-j", out.path] + outputs)
+        return out
+    }
+
     private func run(_ job: Job) async {
         let id = job.id
         update(id) { $0.stage = .resolving }
@@ -221,12 +261,21 @@ extension Store {
                 update(id) { $0.stage = .convert; $0.progress = 0 }
                 file = try await Kepubify.convert(file); temps.append(file); ext = "kepub.epub"
             }
+            if job.dest == .kobo, job.book.kind == .audio, opt.ext == "zip" {
+                update(id) { $0.stage = .convert; $0.progress = 0.5 }
+                let source = file
+                file = try await Task.detached { try Store.flatAudioZip(source) }.value; temps.append(file); ext = "mp3z"
+            }
             update(id) { $0.stage = .copy; $0.progress = 0.5 }
             let folder = try destinationFolder(job.dest, job.book)
-            let target = folder.appendingPathComponent(Naming.fileName(job.book, ext: ext))
+            let name = Naming.fileName(job.book, ext: ext)
+            let target = folder.appendingPathComponent(ext == "mp3z" ? Naming.ascii(name) : name)
             do {
-                if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
-                try FileManager.default.copyItem(at: file, to: target)
+                let from = file
+                try await Task.detached {   // un livre audio pèse lourd : copie hors du fil principal
+                    if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
+                    try FileManager.default.copyItem(at: from, to: target)
+                }.value
             } catch { throw JobError.copy(error.localizedDescription) }
             let a = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int64) ?? 0
             let b = (try? FileManager.default.attributesOfItem(atPath: target.path)[.size] as? Int64) ?? -1

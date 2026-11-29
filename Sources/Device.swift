@@ -59,7 +59,7 @@ final class DeviceMonitor: ObservableObject {
     @Published private(set) var driveFiles: [DeviceBook] = []
     private var timer: Timer?
 
-    nonisolated static let bookExts: Set<String> = ["epub", "cbz", "cbr", "pdf", "kepub"]
+    nonisolated static let bookExts: Set<String> = ["epub", "cbz", "cbr", "pdf", "kepub", "mp3z"]
 
     func start() {
         refresh()

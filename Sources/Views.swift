@@ -473,8 +473,8 @@ struct BookCard: View {
 }
 
 @MainActor @ViewBuilder func compat(_ b: Book, short: Bool = false) -> some View {
-    if b.koboCompatible { StatusPill(text: L.t(short ? "tag.koboShort" : "tag.kobo"), color: Theme.green) }
-    else { StatusPill(text: L.t(short ? "tag.driveShort" : "tag.driveOnly"), color: Theme.orange) }
+    if b.kind == .audio { StatusPill(text: L.t(short ? "tag.koboShort" : "tag.koboAudio"), color: Theme.orange) }   // lecteur non officiel
+    else { StatusPill(text: L.t(short ? "tag.koboShort" : "tag.kobo"), color: Theme.green) }
 }
 
 struct BookRow: View {
@@ -516,7 +516,7 @@ struct SendBar: View {
     var body: some View {
         let items = Array(store.selection.values)
         let n = items.count
-        let audio = items.filter { !$0.koboCompatible }.count
+        let audio = items.filter { $0.kind == .audio }.count
         let known = items.compactMap { $0.files.first?.size }.reduce(0, +)
         let label = VStack(alignment: .leading, spacing: 1) {
             Text(L.t(n > 1 ? "send.countMany" : "send.countOne", n)).font(.system(size: 13, weight: .bold)).lineLimit(1)
@@ -527,7 +527,7 @@ struct SendBar: View {
             .font(.system(size: 12)).foregroundStyle(Theme.text2).lineLimit(1).fixedSize()
             .disabled(Kepubify.path == nil).help(Kepubify.path == nil ? L.t("send.kepubMissing") : L.t("send.kepubHelp"))
         let clear = Button { store.selection = [:] } label: { Image(systemName: "xmark") }.buttonStyle(PillButtonStyle(round: true)).help(L.t("send.clear"))
-        let koboOff = dev.device == nil || items.allSatisfy { !$0.koboCompatible }
+        let koboOff = dev.device == nil
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 14) {
                 label; kepubSwitch; Spacer(minLength: 6); clear
@@ -662,6 +662,8 @@ struct JobRow: View {
                 }
                 if job.stage == .failed {
                     Text(job.error ?? "").font(.system(size: 11.5)).foregroundStyle(Theme.red).lineLimit(2)
+                } else if job.stage == .done, job.finalURL?.pathExtension == "mp3z" {
+                    Text(L.t("jobs.ejectAudio")).font(.system(size: 11.5)).foregroundStyle(Theme.text2).lineLimit(2)
                 } else {
                     HStack(spacing: 6) {
                         ForEach(steps, id: \.0.rawValue) { st, key in

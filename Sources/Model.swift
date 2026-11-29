@@ -43,7 +43,7 @@ struct FileOption: Identifiable, Hashable, Sendable {
     var url: URL
     var size: Int64?
     var parts: [URL] = []       // BD en images : pages à télécharger puis assembler en CBZ
-    var koboReadable: Bool { ["epub", "kepub", "cbz", "cbr", "pdf"].contains(ext) }
+    var koboReadable: Bool { ["epub", "kepub", "cbz", "cbr", "pdf", "mp3z"].contains(ext) || (ext == "zip" && format == "MP3") }   // zip MP3 : devient un .mp3z
 }
 
 struct Book: Identifiable, Hashable, Sendable {
@@ -77,7 +77,6 @@ struct Book: Identifiable, Hashable, Sendable {
         return duration
     }
     /// Lisible sur la Kobo : tout sauf l'audio (la Kobo ne lit que les livres audio de sa boutique).
-    var koboCompatible: Bool { kind != .audio }
 }
 
 enum Destination: String, Sendable { case kobo, drive }
