@@ -11,7 +11,7 @@ struct RootView: View {
     var body: some View {
         GeometryReader { geo in
             let compact = geo.size.width < M.compactWidth
-            VStack(spacing: M.gap) {
+            VStack(spacing: 0) {
                 TopBar(compact: compact)
                 HStack(spacing: M.gap) {
                     Sidebar(compact: compact).frame(width: compact ? M.panelCompact : M.panel)
@@ -25,9 +25,8 @@ struct RootView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .surface(radius: M.radius, fill: Theme.win)
                 }
+                .padding(M.gap)
             }
-            .padding([.horizontal, .bottom], M.gap)
-            .padding(.top, 6)
         }
         .ignoresSafeArea(.container, edges: .top)
         .overlay {
@@ -42,7 +41,6 @@ struct RootView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
         }
-        .background(alignment: .top) { WindowDragArea().frame(height: 48).ignoresSafeArea() }
         .background(Theme.chat.ignoresSafeArea())
         .background(WindowGrabber())
         .frame(minWidth: 600, minHeight: 540)
@@ -68,13 +66,46 @@ struct WindowGrabber: NSViewRepresentable {
             w.styleMask.insert(.fullSizeContentView)
             w.isMovableByWindowBackground = false
             w.isMovable = false   // déplacement uniquement par WindowDragArea (barre du haut)
-            w.backgroundColor = Theme.ns(0x131316, 0xf5f5f7)
+            w.backgroundColor = Theme.ns(0x131316, 0xece3d0)
             AppDelegate.shared?.window = w
+            WindowButtons.keepAligned(w)
             if !Self.centered { Self.centered = true; w.socleCenter() }
         }
         return v
     }
     func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+/// Boutons de fenêtre sur le même axe que la barre du haut (Socle, « Haut de la fenêtre » : x = 20, 43, 66 ; centre à mi-hauteur).
+/// macOS les replace à chaque redimensionnement ou changement de focus : on les recale après chacun.
+@MainActor
+enum WindowButtons {
+    private static var observers: [NSObjectProtocol] = []
+
+    static func keepAligned(_ w: NSWindow) {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        let names: [NSNotification.Name] = [NSWindow.didResizeNotification, NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                                            NSWindow.didBecomeMainNotification, NSWindow.didExitFullScreenNotification]
+        observers = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: w, queue: .main) { [weak w] _ in
+                MainActor.assumeIsolated { if let w { place(w) } }
+            }
+        }
+        place(w)
+        DispatchQueue.main.async { place(w) }
+    }
+
+    private static func place(_ w: NSWindow) {
+        guard !w.styleMask.contains(.fullScreen), let close = w.standardWindowButton(.closeButton),
+              let container = close.superview?.superview else { return }
+        let h = M.topBar
+        container.frame = NSRect(x: 0, y: w.frame.height - h, width: w.frame.width, height: h)
+        close.superview?.frame = container.bounds
+        for (i, kind) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
+            guard let b = w.standardWindowButton(kind) else { continue }
+            b.setFrameOrigin(NSPoint(x: 20 + CGFloat(i) * 23, y: (h - b.frame.height) / 2))
+        }
+    }
 }
 
 /// Seule zone qui déplace la fenêtre : le fond de la barre du haut (double-clic = agrandir). La fenêtre n'est pas déplaçable ailleurs,
@@ -98,7 +129,6 @@ struct TopBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Color.clear.frame(width: 70, height: 1)
             brandText("mKOBO").font(.system(size: 15, weight: .bold)).fixedSize()
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.text2)
@@ -107,15 +137,19 @@ struct TopBar: View {
                     Button { store.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.text3) }.buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 12).frame(height: 32).frame(maxWidth: 440)
+            .padding(.horizontal, 12).frame(height: M.topControl).frame(maxWidth: 440)
             .background(Capsule().fill(Theme.fill))
             .padding(.leading, 6)
             Spacer(minLength: 8)
             koboPill
             drivePill
-            Button { AppDelegate.shared?.showSettings() } label: { Image(systemName: "gearshape") }.buttonStyle(PillButtonStyle(round: true, height: 32)).help(L.t("menu.settings"))
+            Button { AppDelegate.shared?.showSettings() } label: { Image(systemName: "gearshape") }.buttonStyle(PillButtonStyle(round: true, height: M.topControl)).help(L.t("menu.settings"))
         }
-        .frame(height: 36)
+        .padding(.leading, 100)   // 20 px après le bouton vert
+        .padding(.trailing, 12)
+        .frame(height: M.topBar)
+        .background(WindowDragArea())
+        .background(Theme.chrome)
     }
 
     private var koboPill: some View {
@@ -126,7 +160,7 @@ struct TopBar: View {
                 Text("USB · " + L.t("pill.free", ByteCountFormatter.string(fromByteCount: d.free, countStyle: .file))).font(.system(size: 11.5)).foregroundStyle(Theme.text2).lineLimit(1)
             }
         }
-        .padding(.horizontal, 11).frame(height: 28).background(Capsule().fill(Theme.fill)).fixedSize()
+        .padding(.horizontal, 11).frame(height: M.topControl).background(Capsule().fill(Theme.fill)).fixedSize()
     }
 
     private var drivePill: some View {
@@ -137,7 +171,7 @@ struct TopBar: View {
                     Text(Prefs.drivePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? L.t("pill.driveNone")).font(.system(size: 12, weight: .medium)).lineLimit(1)
                 }
             }
-            .padding(.horizontal, 11).frame(height: 28).background(Capsule().fill(Theme.fill)).fixedSize()
+            .padding(.horizontal, 11).frame(height: M.topControl).background(Capsule().fill(Theme.fill)).fixedSize()
         }.buttonStyle(.plain).help(Prefs.drivePath ?? L.t("pill.driveNone"))
     }
 }
@@ -339,7 +373,7 @@ struct DiscoverView: View {
     private func viewButton(_ mode: String, _ symbol: String) -> some View {
         Button { store.viewMode = mode } label: {
             Image(systemName: symbol).font(.system(size: 12)).frame(width: 30, height: 24)
-                .foregroundStyle(store.viewMode == mode ? Color.primary : Theme.text2)
+                .foregroundStyle(store.viewMode == mode ? Theme.text : Theme.text2)
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(store.viewMode == mode ? Theme.win : .clear))
         }.buttonStyle(.plain).help(L.t(mode == "grid" ? "view.grid" : "view.list"))
     }
@@ -392,17 +426,16 @@ struct CoverView: View {
     var checkbox = true
     var small = false
 
-    private static let pairs: [(UInt32, UInt32)] = [(0x2b4c7e, 0x0f1f3a), (0x0f7c8c, 0x06344a), (0xf08a24, 0xb0302b), (0x7a3e9d, 0x2b1a4a), (0x3f8f5a, 0x16402a),
-                                                   (0xc76b8f, 0x5b2a4a), (0x5a4632, 0x1e1610), (0x6b5fa8, 0x211b40), (0xd23c3c, 0x2c4f9e), (0x4a4a52, 0x141418)]
-    private var gradient: LinearGradient {
+    private static let tints: [UInt32] = [0x2b4c7e, 0x0f7c8c, 0xf08a24, 0x7a3e9d, 0x3f8f5a,
+                                          0xc76b8f, 0x5a4632, 0x6b5fa8, 0xd23c3c, 0x4a4a52]
+    private var tint: Color {
         let h = abs(book.title.unicodeScalars.reduce(5381) { ($0 &* 33) &+ Int($1.value) })
-        let p = Self.pairs[h % Self.pairs.count]
-        return LinearGradient(colors: [Color(hex: p.0), Color(hex: p.1)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        return Color(hex: Self.tints[h % Self.tints.count])
     }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: small ? 5 : M.radius, style: .continuous)
-        Rectangle().fill(gradient)
+        Rectangle().fill(tint)
             .aspectRatio(2.0 / 3.0, contentMode: .fit)
             .overlay { titleOverlay }
             .overlay {
@@ -708,7 +741,7 @@ struct DeviceView: View {
     private func deviceCard(_ d: KoboDevice) -> some View {
         HStack(spacing: 18) {
             RoundedRectangle(cornerRadius: 9).fill(Theme.stage).frame(width: 58, height: 80)
-                .overlay(RoundedRectangle(cornerRadius: 3).fill(LinearGradient(colors: [Color(hex: 0xd8cfc0), Color(hex: 0xb9c7d6)], startPoint: .topLeading, endPoint: .bottomTrailing)).padding(.init(top: 6, leading: 6, bottom: 14, trailing: 6)))
+                .overlay(RoundedRectangle(cornerRadius: 3).fill(Color(hex: 0xd8cfc0)).padding(.init(top: 6, leading: 6, bottom: 14, trailing: 6)))
             VStack(alignment: .leading, spacing: 4) {
                 Text(d.model).font(.system(size: 17, weight: .bold))
                 Text(L.t("device.line", d.firmware.isEmpty ? "—" : d.firmware, dev.books.count)).font(.system(size: 12)).foregroundStyle(Theme.text2)

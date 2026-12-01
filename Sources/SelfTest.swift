@@ -106,7 +106,7 @@ enum SelfTest {
                 }
             }
             if arg("--hit") != nil, let w = AppDelegate.shared?.window, let root = w.contentView?.superview {
-                let pt = NSPoint(x: Double(arg("--hit") ?? "300") ?? 300, y: w.frame.height - 24)
+                let pt = NSPoint(x: Double(arg("--hit") ?? "300") ?? 300, y: w.frame.height - 26)
                 var v = root.hitTest(pt)
                 var chain: [String] = []
                 while let c = v { chain.append("\(type(of: c))[\(c.mouseDownCanMoveWindow ? "déplace" : "ne déplace pas")]"); v = c.superview }

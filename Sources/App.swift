@@ -7,7 +7,7 @@ struct MkoboApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
 
     var body: some Scene {
-        Window("mKOBO", id: "main") { RootView() }
+        Window("mKOBO", id: "main") { RootView().tint(Theme.accent) }
             .defaultSize(width: 1180, height: 760)
             .windowStyle(.hiddenTitleBar)
             .commands {
@@ -53,8 +53,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             w.isReleasedWhenClosed = false
             w.title = L.t("settings.title")
             w.titlebarAppearsTransparent = true
-            w.backgroundColor = Theme.ns(0x131316, 0xf5f5f7)
-            w.contentView = NSHostingView(rootView: SettingsView())
+            w.backgroundColor = Theme.ns(0x131316, 0xece3d0)
+            w.contentView = NSHostingView(rootView: SettingsView().tint(Theme.accent))
             settingsWindow = w
         }
         recenterOnOpen(settingsWindow)      // règle Socle : fenêtre secondaire centrée sur la fenêtre de l'appli, à chaque ouverture
@@ -66,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             w.isReleasedWhenClosed = false
             w.title = L.t("about.menu")
             w.titlebarAppearsTransparent = true
-            w.backgroundColor = Theme.ns(0x131316, 0xf5f5f7)
+            w.backgroundColor = Theme.ns(0x131316, 0xece3d0)
             let host = NSHostingView(rootView: AboutView())
             w.contentView = host
             w.setContentSize(host.fittingSize)

@@ -20,8 +20,8 @@ enum FlatRoundSurface {
         })
     }
 
-    /// Carte de contenu : `#1c1c1f` en sombre, `#ffffff` en clair. Le fond d'une feuille et d'une bulle.
-    static let card = dynamic(0x1c1c1f, 0xffffff)
+    /// Carte de contenu : `#1c1c1f` en sombre, `#f7f1e3` en clair. Le fond d'une feuille et d'une bulle.
+    static let card = dynamic(0x1c1c1f, 0xf7f1e3)
     /// Rayon d'une feuille.
     static let sheetRadius: CGFloat = 26
 }

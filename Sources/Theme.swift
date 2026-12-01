@@ -8,6 +8,8 @@ enum M {
     static let panelCompact: CGFloat = 62
     static let gap: CGFloat = 8
     static let radius: CGFloat = 12
+    static let topBar: CGFloat = 52       // barre du haut : un seul axe avec les boutons de fenêtre
+    static let topControl: CGFloat = 30   // recherche, capsules et réglages : même hauteur
     static let sheetRadius: CGFloat = 26
     static let topRow: CGFloat = 46
     static let rowHeight: CGFloat = 36
@@ -24,18 +26,33 @@ enum Theme {
             return NSColor(srgbRed: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255, blue: CGFloat(v & 0xff) / 255, alpha: 1)
         }
     }
-    static let chat = dyn(0x131316, 0xf5f5f7)          // fond de fenêtre
-    static let win = dyn(0x1c1c1f, 0xffffff)           // carte de contenu
-    static let solid = dyn(0x232327, 0xffffff)         // surface posée
-    static let solid2 = dyn(0x2c2c31, 0xffffff)        // surface flottante
-    static let stage = dyn(0x0c0c0e, 0xe6e6ea)         // fond des médias
-    static let fill = Color.primary.opacity(0.08)
-    static let fill2 = Color.primary.opacity(0.15)
-    static let sep = Color(nsColor: .separatorColor)
-    static let text2 = Color(nsColor: .secondaryLabelColor)
-    static let text3 = Color(nsColor: .tertiaryLabelColor)
-    static let accent = Color.accentColor
-    static let green = Color(nsColor: .systemGreen)
+    static let chat = dyn(0x131316, 0xece3d0)          // fond de fenêtre
+    static let chrome = dyn(0x131316, 0xf7f1e3)        // barre du haut : surface claire du sable
+    static let win = dyn(0x1c1c1f, 0xf7f1e3)           // carte de contenu
+    static let solid = dyn(0x232327, 0xf7f1e3)         // surface posée
+    static let solid2 = dyn(0x2c2c31, 0xf7f1e3)        // surface flottante
+    static let stage = dyn(0x0c0c0e, 0xe6dcc4)         // fond des médias
+    static let fill = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor.labelColor.withAlphaComponent(0.08)
+            : NSColor(srgbRed: 0xe1 / 255, green: 0xd6 / 255, blue: 0xbd / 255, alpha: 1) })
+    static let fill2 = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor.labelColor.withAlphaComponent(0.15)
+            : NSColor(srgbRed: 0xdb / 255, green: 0xcd / 255, blue: 0xae / 255, alpha: 1) })
+    // Clair sable (Socle) : le sombre garde les couleurs du système.
+    static let sep = sable(.separatorColor, 0xd6c9ab)
+    static let text = sable(.labelColor, 0x2b2619)
+    static let text2 = sable(.secondaryLabelColor, 0x5c533d)
+    static let text3 = sable(.tertiaryLabelColor, 0x6e644d)
+    private static func sable(_ dark: NSColor, _ light: UInt32) -> Color {
+        Color(nsColor: NSColor(name: nil) { a in
+            a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark
+                : NSColor(srgbRed: CGFloat((light >> 16) & 0xff) / 255, green: CGFloat((light >> 8) & 0xff) / 255, blue: CGFloat(light & 0xff) / 255, alpha: 1)
+        })
+    }
+    static let accent = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .controlAccentColor : NSColor(srgbRed: 0x03 / 255, green: 0x69 / 255, blue: 0xa1 / 255, alpha: 1) })
+    static let green = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .systemGreen : NSColor(srgbRed: 0x27 / 255, green: 0x60 / 255, blue: 0x38 / 255, alpha: 1) })
     static let red = Color(nsColor: .systemRed)
     static let orange = dyn(0xff9f0a, 0xc46a00)
     /// Couleur de marque : la lettre minuscule du nom « mKOBO » (règle « Nom de l'appli »).
@@ -89,7 +106,7 @@ struct PillButtonStyle: ButtonStyle {
             .font(.system(size: 12.5, weight: .medium))
             .padding(.horizontal, round ? 0 : 16)
             .frame(width: round ? height : nil, height: height)
-            .foregroundStyle(prominent ? Color.white : Color.primary)
+            .foregroundStyle(prominent ? Color.white : Theme.text)
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(prominent ? Theme.accent : (configuration.isPressed ? Theme.fill2 : Theme.fill)))
             .opacity(enabled ? 1 : 0.4)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
@@ -119,7 +136,7 @@ struct ChipView: View {
                 Text(text).font(.system(size: 12, weight: on ? .semibold : .regular))
             }
             .padding(.horizontal, 11).padding(.vertical, 5)
-            .foregroundStyle(on ? Color.white : Color.primary)
+            .foregroundStyle(on ? Color.white : Theme.text)
             .background(Capsule().fill(on ? Theme.accent : Theme.fill))
         }.buttonStyle(.plain)
     }
