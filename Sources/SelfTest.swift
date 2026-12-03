@@ -17,6 +17,7 @@ enum SelfTest {
             do { print("mp3z : \(try Store.flatAudioZip(URL(fileURLWithPath: CommandLine.arguments[i + 1])).path)") } catch { print("mp3z : ERREUR \(error.localizedDescription)") }
             exit(0)
         }
+        if CommandLine.arguments.contains("--selftest-tablet") { Task { await runTablet(); exit(0) } }
         if CommandLine.arguments.contains("--selftest-send") { Task { await runSend(); exit(0) } }
         if CommandLine.arguments.contains("--selftest") { Task { await run(); exit(0) } }
         if let path = arg("--capture") { capture(path) }
@@ -71,6 +72,28 @@ enum SelfTest {
         for j in store.jobs { print("  \(j.book.title) [\(j.book.source.rawValue)] → \(j.stage) \(j.finalURL?.path.replacingOccurrences(of: drive.path, with: "…") ?? j.error ?? "")") }
         let files = (try? FileManager.default.subpathsOfDirectory(atPath: drive.path)) ?? []
         print("Contenu du dossier : \(files)")
+    }
+
+    /// Envoi vers la tablette (réelle, ou dossier désigné par MKOBO_FAKE_TABLET) : un livre et un livre audio, deux fois de suite.
+    static func runTablet() async {
+        print("Interface MTP vue : \(MTPLink.candidatePresent())")
+        let dev = DeviceMonitor.shared
+        dev.refreshTablet()
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        print("Tablette : \(dev.tablet)")
+        guard dev.tabletDevice != nil else { return }
+        let store = Store.shared
+        var picks: [Book] = []
+        if let b = (try? await Providers.provider(.wikisource).search(query: "Le Horla", langs: ["fr"], kind: nil, page: 1))?.first { picks.append(b) }
+        if let b = (try? await Providers.provider(.librivox).search(query: "horla", langs: ["fr"], kind: nil, page: 1))?.first { picks.append(b) }
+        for round in 1...2 {
+            for b in picks { store.selection[b.id] = b }
+            store.send(to: .tablet)
+            for _ in 0..<240 { try? await Task.sleep(nanoseconds: 1_000_000_000); if !store.jobs.contains(where: { $0.stage.rawValue < Stage.done.rawValue }) { break } }
+            for j in store.jobs { print("  passage \(round) · \(j.book.title) [\(j.book.kind.rawValue)] → \(j.stage) \(j.error ?? "")") }
+        }
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("Titres sur la tablette : \(dev.tabletBooks.count) — \(dev.tabletBooks.prefix(4).map(\.name))")
     }
 
     static func capture(_ path: String) {

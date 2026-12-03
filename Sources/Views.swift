@@ -141,7 +141,8 @@ struct TopBar: View {
             .background(Capsule().fill(Theme.fill))
             .padding(.leading, 6)
             Spacer(minLength: 8)
-            koboPill
+            if dev.device != nil || dev.tablet == .none { koboPill }
+            if dev.tablet != .none { tabletPill }
             drivePill
             Button { AppDelegate.shared?.showSettings() } label: { Image(systemName: "gearshape") }.buttonStyle(PillButtonStyle(round: true, height: M.topControl)).help(L.t("menu.settings"))
         }
@@ -161,6 +162,19 @@ struct TopBar: View {
             }
         }
         .padding(.horizontal, 11).frame(height: M.topControl).background(Capsule().fill(Theme.fill)).fixedSize()
+    }
+
+    private var tabletPill: some View {
+        let t = dev.tabletDevice
+        return HStack(spacing: 7) {
+            Circle().fill(t != nil ? Theme.green : Theme.orange).frame(width: 8, height: 8)
+            Text(t?.model ?? L.t("pill.tabletLocked")).font(.system(size: 12, weight: .medium)).lineLimit(1)
+            if let t, !compact, dev.device == nil {
+                Text("USB · " + L.t("pill.free", ByteCountFormatter.string(fromByteCount: t.free, countStyle: .file))).font(.system(size: 11.5)).foregroundStyle(Theme.text2).lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 11).frame(height: M.topControl).background(Capsule().fill(Theme.fill)).fixedSize()
+        .help(t == nil ? L.t("device.lockedHelp") : "")
     }
 
     private var drivePill: some View {
@@ -187,7 +201,7 @@ struct Sidebar: View {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(spacing: 2) {
                     navItem(.discover, "magnifyingglass", Theme.brand, L.t("nav.discover"), "")
-                    navItem(.device, "books.vertical", Color(hex: 0x6a5af0), L.t("nav.device"), DeviceMonitor.shared.device == nil ? "" : "\(DeviceMonitor.shared.books.count)")
+                    navItem(.device, "books.vertical", Color(hex: 0x6a5af0), L.t("nav.device"), DeviceMonitor.shared.device == nil && DeviceMonitor.shared.tabletDevice == nil ? "" : "\(DeviceMonitor.shared.books.count + DeviceMonitor.shared.tabletBooks.count)")
                     navItem(.jobs, "arrow.up.right", Color(hex: 0x2fb36a), L.t("nav.jobs"), store.jobs.isEmpty ? "" : "\(store.jobs.count)")
                 }
                 if !compact {
@@ -553,30 +567,37 @@ struct SendBar: View {
         let known = items.compactMap { $0.files.first?.size }.reduce(0, +)
         let label = VStack(alignment: .leading, spacing: 1) {
             Text(L.t(n > 1 ? "send.countMany" : "send.countOne", n)).font(.system(size: 13, weight: .bold)).lineLimit(1)
-            Text(audio > 0 ? L.t("send.audioNote", audio) : (known > 0 ? ByteCountFormatter.string(fromByteCount: known, countStyle: .file) + " · " : "") + L.t("send.allReadable"))
+            Text(audio > 0 && !(dev.device == nil && dev.tabletDevice != nil) ? L.t("send.audioNote", audio) : (known > 0 ? ByteCountFormatter.string(fromByteCount: known, countStyle: .file) + " · " : "") + L.t(dev.device == nil && dev.tabletDevice != nil ? "send.allReadableTablet" : "send.allReadable"))
                 .font(.system(size: 11.5)).foregroundStyle(Theme.text2).lineLimit(1)
         }
         let kepubSwitch = Toggle(L.t("send.kepub"), isOn: Kepubify.path == nil ? .constant(false) : $kepub).toggleStyle(.switch).controlSize(.small)
             .font(.system(size: 12)).foregroundStyle(Theme.text2).lineLimit(1).fixedSize()
             .disabled(Kepubify.path == nil).help(Kepubify.path == nil ? L.t("send.kepubMissing") : L.t("send.kepubHelp"))
         let clear = Button { store.selection = [:] } label: { Image(systemName: "xmark") }.buttonStyle(PillButtonStyle(round: true)).help(L.t("send.clear"))
-        let koboOff = dev.device == nil
+        let koboOn = dev.device != nil, tabletOn = dev.tabletDevice != nil
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 14) {
-                label; kepubSwitch; Spacer(minLength: 6); clear
+                label; if koboOn || !tabletOn { kepubSwitch }; Spacer(minLength: 6); clear
                 Button { driveSend() } label: { Label(L.t("send.drive"), systemImage: "externaldrive.badge.icloud").lineLimit(1).fixedSize() }.buttonStyle(PillButtonStyle())
-                Button { store.send(to: .kobo) } label: { Text(dev.device == nil ? L.t("pill.koboOff") : L.t("send.kobo") + " ▸").lineLimit(1).fixedSize() }
-                    .buttonStyle(PillButtonStyle(prominent: true)).disabled(koboOff)
+                if koboOn { deviceButton(L.t("send.kobo") + " ▸", .kobo) }
+                if tabletOn { deviceButton(L.t("send.tablet") + " ▸", .tablet) }
+                if !koboOn && !tabletOn { deviceButton(L.t("send.noDevice"), nil) }
             }
             HStack(spacing: 10) {
                 label; Spacer(minLength: 4); clear
                 Button { driveSend() } label: { Image(systemName: "externaldrive.badge.icloud") }.buttonStyle(PillButtonStyle(round: true)).help(L.t("send.drive"))
-                Button { store.send(to: .kobo) } label: { Text(dev.device == nil ? L.t("tag.koboOffShort") : L.t("send.koboShort") + " ▸").lineLimit(1).fixedSize() }
-                    .buttonStyle(PillButtonStyle(prominent: true)).disabled(koboOff)
+                if koboOn { deviceButton(L.t("send.koboShort") + " ▸", .kobo) }
+                if tabletOn { deviceButton(L.t("send.tabletShort") + " ▸", .tablet) }
+                if !koboOn && !tabletOn { deviceButton(L.t("send.noDeviceShort"), nil) }
             }
         }
         .padding(.leading, 18).padding(.trailing, 12).frame(height: 58)
         .surface(radius: M.radius + 4, floating: true)
+    }
+
+    private func deviceButton(_ title: String, _ dest: Destination?) -> some View {
+        Button { if let dest { store.send(to: dest) } } label: { Text(title).lineLimit(1).fixedSize() }
+            .buttonStyle(PillButtonStyle(prominent: true)).disabled(dest == nil)
     }
 
     private func driveSend() {
@@ -691,7 +712,7 @@ struct JobRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(job.book.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    StatusPill(text: job.dest == .kobo ? "Kobo" : "Drive", color: job.dest == .kobo ? Theme.accent : Theme.orange)
+                    StatusPill(text: job.dest == .kobo ? "Kobo" : job.dest == .tablet ? L.t("send.tabletShort") : "Drive", color: job.dest == .drive ? Theme.orange : Theme.accent)
                 }
                 if job.stage == .failed {
                     Text(job.error ?? "").font(.system(size: 11.5)).foregroundStyle(Theme.red).lineLimit(2)
@@ -729,9 +750,20 @@ struct DeviceView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if let d = dev.device { deviceCard(d) } else { disconnected.frame(minHeight: 360) }
-                if dev.device != nil {
+                if dev.device == nil && dev.tablet == .none { disconnected.frame(minHeight: 360) }
+                if let d = dev.device {
+                    deviceCard(d)
                     fileList(L.t("device.onKobo"), dev.books)
+                }
+                if let t = dev.tabletDevice {
+                    tabletCard(t)
+                    fileList(L.t("device.onTablet"), dev.tabletBooks)
+                } else if dev.tablet == .locked {
+                    HStack(spacing: 12) {
+                        Image(systemName: "lock").font(.system(size: 22)).foregroundStyle(Theme.orange)
+                        Text(L.t("device.lockedHelp")).font(.system(size: 12)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }.padding(16).surface(radius: M.radius + 4, fill: Theme.solid)
                 }
                 if Prefs.drivePath != nil { fileList(L.t("device.onDrive"), dev.driveFiles) }
             }.padding(18)
@@ -750,6 +782,22 @@ struct DeviceView: View {
                     .font(.system(size: 11.5)).foregroundStyle(Theme.text2)
             }
             Button { dev.eject() } label: { Label(L.t("device.eject"), systemImage: "eject") }.buttonStyle(PillButtonStyle(prominent: true))
+        }
+        .padding(16).surface(radius: M.radius + 4, fill: Theme.solid)
+    }
+
+    private func tabletCard(_ t: TabletDevice) -> some View {
+        HStack(spacing: 18) {
+            RoundedRectangle(cornerRadius: 9).fill(Theme.stage).frame(width: 62, height: 90)
+                .overlay(RoundedRectangle(cornerRadius: 3).fill(Color(hex: 0xe8e8e8)).padding(5))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(t.model).font(.system(size: 17, weight: .bold))
+                Text(L.t("device.tabletLine", dev.tabletBooks.count)).font(.system(size: 12)).foregroundStyle(Theme.text2)
+                ProgressView(value: Double(max(t.total - t.free, 0)), total: Double(max(t.total, 1))).tint(Theme.accent).padding(.top, 6)
+                Text(L.t("device.space", ByteCountFormatter.string(fromByteCount: t.free, countStyle: .file), ByteCountFormatter.string(fromByteCount: t.total, countStyle: .file)))
+                    .font(.system(size: 11.5)).foregroundStyle(Theme.text2)
+                Text(L.t("device.readerHelp")).font(.system(size: 11.5)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(16).surface(radius: M.radius + 4, fill: Theme.solid)
     }

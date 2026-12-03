@@ -16,17 +16,21 @@ DEST="${MKOBO_INSTALL_DIR:-$HOME/Applications/Applications Personnelles}"
 [ -f "$TOOLS/DESIGN/Socle/swift/FlatRoundSheet.swift" ] && cp "$TOOLS/DESIGN/Socle/swift/FlatRoundSheet.swift" Sources/FlatRoundSheet.swift
 for f in Updater.swift UpdaterView.swift; do [ -f "$TOOLS/MAC/_tools/shared/$f" ] && cp "$TOOLS/MAC/_tools/shared/$f" Sources/$f; done
 [ -f assets/mKOBO.icns ] || ./assets/make_icon.sh
+./tools/build_libs.sh   # libusb et libmtp (transfert vers la tablette), compilées une fois
 
 rm -rf "${APP:?}" build
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" build
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks" build
 ARCHS=(arm64); [ -n "${UNIVERSAL:-}" ] && ARCHS=(arm64 x86_64)
 for arch in $ARCHS; do
-  swiftc $OPT -swift-version 5 -parse-as-library -target $arch-apple-macos14.0 -o build/mKOBO-$arch Sources/*.swift
+  swiftc $OPT -swift-version 5 -parse-as-library -target $arch-apple-macos14.0 \
+    -import-objc-header Sources/bridge.h -Xcc -Ivendor/include -Lvendor/lib -lmtp -Xlinker -rpath -Xlinker @executable_path/../Frameworks -o build/mKOBO-$arch Sources/*.swift
 done
 if [ ${#ARCHS[@]} -gt 1 ]; then lipo -create build/mKOBO-arm64 build/mKOBO-x86_64 -output "$APP/Contents/MacOS/mKOBO"; else cp build/mKOBO-arm64 "$APP/Contents/MacOS/mKOBO"; fi
 
 sed -e "s/__ID__/$ID/g" -e "s/__NAME__/$NAME/g" -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD__/$BUILD/g" Resources/Info.plist > "$APP/Contents/Info.plist"
 cp assets/mKOBO.icns "$APP/Contents/Resources/AppIcon.icns"
+cp vendor/lib/*.dylib "$APP/Contents/Frameworks/"
+cp vendor/licenses/*.txt "$APP/Contents/Resources/"
 for l in Resources/*.lproj; do cp -R "$l" "$APP/Contents/Resources/"; done
 [ -f Resources/kepubify ] && cp Resources/kepubify "$APP/Contents/Resources/kepubify"
 rm -rf build

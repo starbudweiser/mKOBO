@@ -88,6 +88,7 @@ final class Presence: NSObject {
         m.addItem(.separator())
         let dev = DeviceMonitor.shared.device
         add(dev.map { L.t("status.koboOn", $0.model) } ?? L.t("pill.koboOff"), #selector(openMain), enabled: false)
+        if let t = DeviceMonitor.shared.tabletDevice { add(L.t("status.koboOn", t.model), #selector(openMain), enabled: false) }
         let active = Store.shared.jobs.filter { $0.stage.rawValue < Stage.done.rawValue }.count
         if active > 0 { add(L.t("nav.jobs") + " · \(active)", #selector(openJobs)) }
         m.addItem(.separator())

@@ -1,10 +1,11 @@
-// mKOBO — réglages, détection de la liseuse Kobo (volume USB) et lecture de son contenu.
+// mKOBO — réglages, détection de la liseuse Kobo (volume USB) et de la tablette (MTP, voir Tablet.swift), lecture de leur contenu.
 import AppKit
 import Foundation
 
 enum Prefs {
     private static let d = UserDefaults.standard
     static var koboFolder: String { get { d.string(forKey: "koboFolder") ?? "mKOBO" } set { d.set(newValue, forKey: "koboFolder") } }
+    static var tabletFolder: String { get { d.string(forKey: "tabletFolder") ?? "mKOBO" } set { d.set(newValue, forKey: "tabletFolder") } }
     static var classifyByAuthor: Bool { get { d.object(forKey: "classify") as? Bool ?? true } set { d.set(newValue, forKey: "classify") } }
     static var nameWithAuthor: Bool { get { d.object(forKey: "nameAuthor") as? Bool ?? true } set { d.set(newValue, forKey: "nameAuthor") } }
     static var kepub: Bool { get { d.object(forKey: "kepub") as? Bool ?? true } set { d.set(newValue, forKey: "kepub") } }
@@ -57,6 +58,10 @@ final class DeviceMonitor: ObservableObject {
     @Published private(set) var device: KoboDevice?
     @Published private(set) var books: [DeviceBook] = []
     @Published private(set) var driveFiles: [DeviceBook] = []
+    @Published private(set) var tablet: TabletState = .none
+    @Published private(set) var tabletBooks: [DeviceBook] = []
+    var tabletDevice: TabletDevice? { if case .ready(let d) = tablet { d } else { nil } }
+    private var probing = false
     private var timer: Timer?
 
     nonisolated static let bookExts: Set<String> = ["epub", "cbz", "cbr", "pdf", "kepub", "mp3z"]
@@ -73,7 +78,22 @@ final class DeviceMonitor: ObservableObject {
         let found = Self.detect()
         if found != device { device = found; books = [] }
         if let found { Task { books = await Self.scan(found.volume) } }
+        refreshTablet()
         if let p = Prefs.drivePath { Task { driveFiles = await Self.scan(URL(fileURLWithPath: p), allFiles: true) } } else { driveFiles = [] }
+    }
+
+    /// Tablette : la liste de ses titres n'est relue qu'au branchement et après un envoi (le MTP est lent).
+    func refreshTablet(rescan: Bool = false) {
+        guard !probing || rescan else { return }
+        probing = true
+        Task {
+            let state = await Tablet.shared.state()
+            let wasReady = tabletDevice != nil
+            if state != tablet { tablet = state }
+            if tabletDevice == nil { tabletBooks = [] }
+            else if rescan || !wasReady { tabletBooks = await Tablet.shared.books() }
+            probing = false
+        }
     }
 
     nonisolated static func detect() -> KoboDevice? {

@@ -24,6 +24,7 @@ struct SettingsView: View {
     @AppStorage("theme") private var theme = "auto"
     @AppStorage("iconMode") private var iconMode = "dock"
     @AppStorage("koboFolder") private var koboFolder = "mKOBO"
+    @AppStorage("tabletFolder") private var tabletFolder = "mKOBO"
     @AppStorage("classify") private var classify = true
     @AppStorage("nameAuthor") private var nameAuthor = true
     @AppStorage("kepub") private var kepub = true
@@ -55,6 +56,12 @@ struct SettingsView: View {
                         Toggle("", isOn: Kepubify.path == nil ? .constant(false) : $kepub).labelsHidden().toggleStyle(.switch).disabled(Kepubify.path == nil)
                     }
                     row(L.t("settings.eject")) { Toggle("", isOn: $eject).labelsHidden().toggleStyle(.switch) }
+                }
+                group(L.t("settings.tablet")) {
+                    row(L.t("settings.tabletFolder"), note: L.t("settings.tabletHelp")) {
+                        TextField("mKOBO", text: $tabletFolder).textFieldStyle(.plain).multilineTextAlignment(.trailing)
+                            .padding(.horizontal, 12).frame(width: 190, height: 28).background(Capsule().fill(Theme.fill))
+                    }
                 }
                 group(L.t("settings.drive")) {
                     row(L.t("settings.driveFolder"), note: L.t("settings.driveHelp")) {
@@ -108,6 +115,7 @@ struct AboutView: View {
             Text(L.t("app.tagline")).font(.system(size: 12)).multilineTextAlignment(.center).padding(.top, 6)
             Text(L.t("about.authors")).font(.system(size: 12, weight: .bold)).padding(.top, 4)
             Text(L.t("about.license")).font(.system(size: 12))
+            Text(L.t("about.libs")).font(.system(size: 11)).foregroundStyle(.secondary)
             Text(L.t("about.disclaimer")).font(.system(size: 11)).foregroundStyle(.secondary).multilineTextAlignment(.center)
             Text(L.t("about.collection")).font(.system(size: 11)).foregroundStyle(.secondary)
             Link("♥ " + L.t("about.support"), destination: URL(string: "https://github.com/sponsors/starbudweiser")!).font(.system(size: 12, weight: .medium))

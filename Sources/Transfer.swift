@@ -1,13 +1,14 @@
-// mKOBO — envoi : téléchargement, conversion KEPUB (kepubify s'il est présent), dépôt sur la Kobo ou dans le dossier Google Drive.
+// mKOBO — envoi : téléchargement, conversion KEPUB (kepubify s'il est présent), dépôt sur la Kobo, sur la tablette ou dans le dossier Google Drive.
 import AppKit
 import Foundation
 
 enum JobError: LocalizedError {
-    case noFile, noKobo, noDrive, badFile, copy(String), kepub(String)
+    case noFile, noKobo, noTablet, noDrive, badFile, copy(String), kepub(String)
     var errorDescription: String? {
         switch self {
         case .noFile: L.t("err.nofile")
         case .noKobo: L.t("err.nokobo")
+        case .noTablet: L.t("err.notablet")
         case .noDrive: L.t("err.nodrive")
         case .badFile: L.t("err.badfile")
         case .copy(let s): L.t("err.copy", s)
@@ -133,13 +134,14 @@ enum Naming {
 extension Store {
     /// Choix du fichier à envoyer : EPUB d'abord, puis BD, puis PDF ; l'audio n'a qu'un fichier.
     static func pick(_ files: [FileOption], for dest: Destination) -> FileOption? {
-        for ext in ["epub", "cbz", "cbr", "pdf", "zip"] { if let f = files.first(where: { $0.ext == ext }), dest == .drive || f.koboReadable { return f } }
-        return dest == .drive ? files.first : nil
+        for ext in ["epub", "cbz", "cbr", "pdf", "zip"] { if let f = files.first(where: { $0.ext == ext }), dest != .kobo || f.koboReadable { return f } }
+        return dest != .kobo ? files.first : nil
     }
 
     func destinationFolder(_ dest: Destination, _ book: Book) throws -> URL {
         var root: URL
         switch dest {
+        case .tablet: throw JobError.noTablet   // la tablette n'est pas un disque : voir sendToTablet
         case .kobo:
             guard let d = DeviceMonitor.shared.device else { throw JobError.noKobo }
             root = d.volume.appendingPathComponent(Naming.clean(Prefs.koboFolder.isEmpty ? "mKOBO" : Prefs.koboFolder), isDirectory: true)
@@ -214,12 +216,7 @@ extension Store {
             try p.run(); p.waitUntilExit()
             guard p.terminationStatus == 0 else { throw JobError.badFile }
         }
-        try tool("/usr/bin/ditto", ["-x", "-k", zip.path, raw.path])
-        var tracks: [URL] = []
-        let en = fm.enumerator(at: raw, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
-        while let u = en?.nextObject() as? URL { if u.pathExtension.lowercased() == "mp3" { tracks.append(u) } }
-        tracks.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-        guard !tracks.isEmpty else { throw JobError.badFile }
+        let tracks = try audioTracks(zip, into: raw)
         var outputs: [String] = []
         for (i, u) in tracks.enumerated() {
             var dest = flat.appendingPathComponent(Naming.ascii(u.lastPathComponent))
@@ -229,6 +226,48 @@ extension Store {
         let out = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp3z")
         try tool("/usr/bin/zip", ["-q", "-0", "-j", out.path] + outputs)
         return out
+    }
+
+    /// Décompresse un zip audio et rend ses pistes MP3 dans l'ordre.
+    nonisolated static func audioTracks(_ zip: URL, into folder: URL) throws -> [URL] {
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto"); p.arguments = ["-x", "-k", zip.path, folder.path]
+        try p.run(); p.waitUntilExit()
+        guard p.terminationStatus == 0 else { throw JobError.badFile }
+        var tracks: [URL] = []
+        let en = fm.enumerator(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        while let u = en?.nextObject() as? URL { if u.pathExtension.lowercased() == "mp3" { tracks.append(u) } }
+        tracks.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+        guard !tracks.isEmpty else { throw JobError.badFile }
+        return tracks
+    }
+
+    /// Tablette : livres et BD dans Books/, livres audio en dossier de pistes dans Audiobooks/.
+    private func sendToTablet(_ file: URL, ext: String, job: Job, temps: inout [URL]) async throws {
+        guard DeviceMonitor.shared.tabletDevice != nil else { throw JobError.noTablet }
+        let id = job.id, book = job.book
+        let base = Naming.clean(Prefs.tabletFolder.isEmpty ? "mKOBO" : Prefs.tabletFolder)
+        let author = Naming.clean(book.author.isEmpty ? L.t("job.unknownAuthor") : book.author)
+        var path = [book.kind == .audio ? "Audiobooks" : "Books", base]
+        if Prefs.classifyByAuthor { path.append(author) }
+        var files: [(url: URL, name: String)] = [(file, Naming.fileName(book, ext: ext))]
+        if book.kind == .audio, ext == "zip" {
+            update(id) { $0.stage = .convert; $0.progress = 0.5 }
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mKOBO-audio-\(UUID().uuidString)", isDirectory: true)
+            temps.append(dir)
+            let tracks = try await Task.detached { try Store.audioTracks(file, into: dir) }.value
+            var used: Set<String> = []
+            files = tracks.enumerated().map { i, u in
+                var name = Naming.clean(u.deletingPathExtension().lastPathComponent) + ".mp3"
+                if !used.insert(name.lowercased()).inserted { name = String(format: "%03d-", i + 1) + name; used.insert(name.lowercased()) }
+                return (u, name)
+            }
+            path.append(Naming.clean(Prefs.nameWithAuthor && !book.author.isEmpty ? "\(book.author) - \(book.title)" : book.title))
+        }
+        update(id) { $0.stage = .copy; $0.progress = 0 }
+        try await Tablet.shared.send(files, to: path) { p in Task { @MainActor in if self.jobs.first(where: { $0.id == id })?.stage == .copy { self.update(id) { $0.progress = p } } } }
     }
 
     private func run(_ job: Job) async {
@@ -265,6 +304,12 @@ extension Store {
                 update(id) { $0.stage = .convert; $0.progress = 0.5 }
                 let source = file
                 file = try await Task.detached { try Store.flatAudioZip(source) }.value; temps.append(file); ext = "mp3z"
+            }
+            if job.dest == .tablet {
+                try await sendToTablet(file, ext: ext, job: job, temps: &temps)
+                update(id) { $0.stage = .done; $0.progress = 1 }
+                DeviceMonitor.shared.refreshTablet(rescan: true)
+                return
             }
             update(id) { $0.stage = .copy; $0.progress = 0.5 }
             let folder = try destinationFolder(job.dest, job.book)

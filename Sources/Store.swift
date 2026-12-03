@@ -112,7 +112,7 @@ final class Store: ObservableObject {
     /// Formats qu'on peut envoyer sur la liseuse depuis un fichier téléchargé.
     static let sendableExts: Set<String> = ["epub", "kepub", "cbz", "cbr", "pdf"]
 
-    /// Envoie un fichier téléchargé depuis la boutique vers la Kobo (ou le dossier Drive si la liseuse est absente).
+    /// Envoie un fichier téléchargé depuis la boutique vers la Kobo, sinon la tablette, sinon le dossier Drive.
     func sendLocal(_ file: URL) {
         let ext = file.pathExtension.lowercased()
         let isComic = ["cbz", "cbr"].contains(ext)
@@ -120,7 +120,7 @@ final class Store: ObservableObject {
                         language: "", summary: "", source: .local, coverURL: nil, pageURL: nil,
                         files: [FileOption(format: ext.uppercased(), ext: ext, url: file, size: nil)], popularity: 0)
         selection[book.id] = book
-        send(to: DeviceMonitor.shared.device != nil ? .kobo : .drive)
+        send(to: DeviceMonitor.shared.device != nil ? .kobo : DeviceMonitor.shared.tabletDevice != nil ? .tablet : .drive)
     }
 
     func toggle(_ b: Book) { if selection[b.id] != nil { selection[b.id] = nil } else { selection[b.id] = b } }
