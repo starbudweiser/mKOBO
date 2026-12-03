@@ -14,6 +14,7 @@ DEST="${MKOBO_INSTALL_DIR:-$HOME/Applications/Applications Personnelles}"
 # fichiers communs : Socle et mise à jour automatique, recopiés à chaque build
 [ -f "$TOOLS/DESIGN/Socle/swift/Socle.swift" ] && cp "$TOOLS/DESIGN/Socle/swift/Socle.swift" Sources/Socle.swift
 [ -f "$TOOLS/DESIGN/Socle/swift/FlatRoundSheet.swift" ] && cp "$TOOLS/DESIGN/Socle/swift/FlatRoundSheet.swift" Sources/FlatRoundSheet.swift
+[ -f "$TOOLS/DESIGN/Socle/swift/InterfaceZoom.swift" ] && cp "$TOOLS/DESIGN/Socle/swift/InterfaceZoom.swift" Sources/InterfaceZoom.swift
 for f in Updater.swift UpdaterView.swift; do [ -f "$TOOLS/MAC/_tools/shared/$f" ] && cp "$TOOLS/MAC/_tools/shared/$f" Sources/$f; done
 [ -f assets/mKOBO.icns ] || ./assets/make_icon.sh
 ./tools/build_libs.sh   # libusb et libmtp (transfert vers la tablette), compilées une fois
@@ -31,6 +32,7 @@ sed -e "s/__ID__/$ID/g" -e "s/__NAME__/$NAME/g" -e "s/__VERSION__/$VERSION/g" -e
 cp assets/mKOBO.icns "$APP/Contents/Resources/AppIcon.icns"
 cp vendor/lib/*.dylib "$APP/Contents/Frameworks/"
 cp vendor/licenses/*.txt "$APP/Contents/Resources/"
+cp -R Resources/fonts "$APP/Contents/Resources/"
 for l in Resources/*.lproj; do cp -R "$l" "$APP/Contents/Resources/"; done
 [ -f Resources/kepubify ] && cp Resources/kepubify "$APP/Contents/Resources/kepubify"
 rm -rf build

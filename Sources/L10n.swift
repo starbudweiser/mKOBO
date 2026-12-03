@@ -216,6 +216,12 @@ enum L {
         "comp.done": ["Fait", "Done", "Hecho", "Fatto"],
         "comp.noDigest": ["empreinte absente, téléchargement refusé", "no checksum, download refused", "sin huella, descarga rechazada", "impronta assente, download rifiutato"],
         "comp.badDigest": ["empreinte incorrecte, fichier supprimé", "checksum mismatch, file deleted", "huella incorrecta, archivo eliminado", "impronta errata, file eliminato"],
+        "look.legible": ["Police très lisible", "Highly legible font", "Fuente muy legible", "Carattere molto leggibile"],
+        "look.size": ["Taille de l'interface (⌥ + / ⌥ − / ⌥ 0)", "Interface size (⌥ + / ⌥ − / ⌥ 0)", "Tamaño de la interfaz (⌥ + / ⌥ − / ⌥ 0)", "Dimensione interfaccia (⌥ + / ⌥ − / ⌥ 0)"],
+        "look.sizeTooBig": ["Trop grand pour cet écran", "Too large for this screen", "Demasiado grande para esta pantalla", "Troppo grande per questo schermo"],
+        "menu.zoomIn": ["Agrandir", "Zoom In", "Ampliar", "Ingrandisci"],
+        "menu.zoomOut": ["Réduire l'interface", "Zoom Out", "Reducir", "Riduci"],
+        "menu.zoomReset": ["Taille réelle", "Actual Size", "Tamaño real", "Dimensioni reali"],
         "drive.prompt": ["Choisis le dossier de Google Drive où déposer les livres", "Choose the Google Drive folder where books will be placed", "Elige la carpeta de Google Drive donde dejar los libros", "Scegli la cartella di Google Drive dove depositare i libri"],
     ]
 }

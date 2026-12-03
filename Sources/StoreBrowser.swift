@@ -323,7 +323,7 @@ struct StoreDrawer: View {
             Button { browser.webView.goBack() } label: { Image(systemName: "chevron.left") }.buttonStyle(PillButtonStyle(round: true, height: 28)).disabled(!browser.canGoBack)
             Button { browser.webView.goForward() } label: { Image(systemName: "chevron.right") }.buttonStyle(PillButtonStyle(round: true, height: 28)).disabled(!browser.canGoForward)
             Button { if browser.loading { browser.webView.stopLoading() } else { browser.webView.reload() } } label: { Image(systemName: browser.loading ? "xmark" : "arrow.clockwise") }.buttonStyle(PillButtonStyle(round: true, height: 28))
-            TextField(L.t("browser.address"), text: $address).textFieldStyle(.plain).font(.system(size: 12.5))
+            TextField(L.t("browser.address"), text: $address).textFieldStyle(.plain).font(.ui(size: 12.5))
                 .padding(.horizontal, 12).frame(height: 28).background(Capsule().fill(Theme.fill))
                 .onSubmit { browser.load(address) }
             if browser.hasSaved {
@@ -336,7 +336,7 @@ struct StoreDrawer: View {
     private func callout(_ text: String, _ actions: [(String, Bool, () -> Void)]) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "key").foregroundStyle(Theme.text2)
-            Text(text).font(.system(size: 12)).lineLimit(2)
+            Text(text).font(.ui(size: 12)).lineLimit(2)
             Spacer(minLength: 8)
             ForEach(actions.indices, id: \.self) { i in
                 Button(actions[i].0, action: actions[i].2).buttonStyle(PillButtonStyle(prominent: actions[i].1, height: 26))
@@ -348,7 +348,7 @@ struct StoreDrawer: View {
     @ViewBuilder private func downloadBar(_ d: KoboBrowser.Download) -> some View {
         HStack(spacing: 8) {
             Image(systemName: d.failed ? "exclamationmark.triangle" : "arrow.down.circle").foregroundStyle(d.failed ? Theme.red : Theme.text2)
-            Text(d.failed ? L.t("browser.dlFailed", d.name) : d.file == nil ? L.t("browser.dlBusy", d.name) : L.t("browser.dlDone", d.name)).font(.system(size: 12)).lineLimit(1)
+            Text(d.failed ? L.t("browser.dlFailed", d.name) : d.file == nil ? L.t("browser.dlBusy", d.name) : L.t("browser.dlDone", d.name)).font(.ui(size: 12)).lineLimit(1)
             Spacer(minLength: 8)
             if let f = d.file {
                 if Store.sendableExts.contains(f.pathExtension.lowercased()) {
@@ -371,8 +371,8 @@ struct StoreDrawerTab: View {
     var body: some View {
         Button { withAnimation(StoreDrawer.open) { store.showBrowser = true } } label: {
             HStack(spacing: 4) {
-                Image(systemName: "chevron.up").font(.system(size: 9, weight: .bold))
-                Text(L.t("browser.tab")).font(.system(size: 11, weight: .medium))
+                Image(systemName: "chevron.up").font(.ui(size: 9, weight: .bold))
+                Text(L.t("browser.tab")).font(.ui(size: 11, weight: .medium))
             }
             .foregroundStyle(Color.white).padding(.horizontal, 14).frame(height: 20).background(Theme.accent)
             .clipShape(UnevenRoundedRectangle(topLeadingRadius: 10, topTrailingRadius: 10))

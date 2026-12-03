@@ -140,7 +140,7 @@ enum SelfTest {
         if CommandLine.arguments.contains("--view") { store.viewMode = arg("--view") ?? "grid" }
         if let s = arg("--screen"), let sc = Screen(rawValue: s) { store.screen = sc }
         if let a = arg("--appearance") { Prefs.theme = a == "light" ? "light" : "dark"; Prefs.applyTheme() }
-        if let w = arg("--width").flatMap(Double.init) { Task { try? await Task.sleep(nanoseconds: 1_200_000_000); AppDelegate.shared?.window?.setContentSize(NSSize(width: w, height: arg("--height").flatMap(Double.init) ?? 760)) } }
+        if let w = arg("--width").flatMap(Double.init) { Task { try? await Task.sleep(nanoseconds: 1_200_000_000); AppDelegate.shared?.window?.setContentSize(NSSize(width: (w * Look.shared.shown).rounded(), height: ((arg("--height").flatMap(Double.init) ?? 760) * Look.shared.shown).rounded())) } }
         Task {
             for _ in 0..<40 { try? await Task.sleep(nanoseconds: 500_000_000); if !store.books.isEmpty && !store.loading { break } }
             if let n = arg("--select").flatMap(Int.init) { for b in store.books.prefix(n) { store.selection[b.id] = b } }
@@ -175,11 +175,15 @@ enum SelfTest {
                 }
             }
             if arg("--hit") != nil, let w = AppDelegate.shared?.window, let root = w.contentView?.superview {
-                let pt = NSPoint(x: Double(arg("--hit") ?? "300") ?? 300, y: w.frame.height - 26)
+                let z = Look.shared.shown, pt = NSPoint(x: (Double(arg("--hit") ?? "300") ?? 300) * z, y: w.frame.height - 26 * z)
                 var v = root.hitTest(pt)
                 var chain: [String] = []
                 while let c = v { chain.append("\(type(of: c))[\(c.mouseDownCanMoveWindow ? "déplace" : "ne déplace pas")]"); v = c.superview }
                 print("clic dans le champ de recherche → \(chain.prefix(6).joined(separator: " < ")) · fenêtre movableByBackground=\(w.isMovableByWindowBackground)")
+            }
+            if let w = AppDelegate.shared?.window, CommandLine.arguments.contains("--real") {   // capture de la vraie fenêtre à l'écran (netteté)
+                print("fenêtre \(w.windowNumber) \(Int(w.frame.width))×\(Int(w.frame.height))"); fflush(stdout)
+                try? await Task.sleep(nanoseconds: 8_000_000_000); exit(0)
             }
             guard let view = AppDelegate.shared?.window?.contentView?.superview ?? AppDelegate.shared?.window?.contentView,
                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { print("capture impossible"); exit(1) }

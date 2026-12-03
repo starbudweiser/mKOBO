@@ -103,7 +103,7 @@ struct PillButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12.5, weight: .medium))
+            .font(.ui(size: 12.5, weight: .medium))
             .padding(.horizontal, round ? 0 : 16)
             .frame(width: round ? height : nil, height: height)
             .foregroundStyle(prominent ? Color.white : Theme.text)
@@ -119,7 +119,7 @@ struct StatusPill: View {
     var text: String
     var color: Color
     var body: some View {
-        Text(text).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(color).lineLimit(1)
+        Text(text).font(.ui(size: 10.5, weight: .semibold)).foregroundStyle(color).lineLimit(1)
             .padding(.horizontal, 7).padding(.vertical, 2).background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(color.opacity(0.16)))
     }
 }
@@ -132,8 +132,8 @@ struct ChipView: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                if on { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)) }
-                Text(text).font(.system(size: 12, weight: on ? .semibold : .regular))
+                if on { Image(systemName: "checkmark").font(.ui(size: 9, weight: .bold)) }
+                Text(text).font(.ui(size: 12, weight: on ? .semibold : .regular))
             }
             .padding(.horizontal, 11).padding(.vertical, 5)
             .foregroundStyle(on ? Color.white : Theme.text)

@@ -10,6 +10,25 @@ struct RootView: View {
     @ObservedObject var share = Share.shared
     @ObservedObject var components = Components.shared
 
+    /// Feuilles dessinées dans la fenêtre (voile + carte) : elles suivent la taille de l'interface et restent nettes.
+    @ViewBuilder private var modal: some View {
+        let open = store.showJobs || share.showSheet || components.showSheet
+        if open {
+            ZStack {
+                Color.black.opacity(0.32).ignoresSafeArea().onTapGesture {}
+                Group {
+                    if store.showJobs { JobsView(inSheet: true) }
+                    else if share.showSheet { ShareSheet() }
+                    else { ComponentsSheet() }
+                }
+                .background(RoundedRectangle(cornerRadius: M.sheetRadius, style: .continuous).fill(Theme.win))
+                .shadow(color: .black.opacity(0.3), radius: 30, y: 12)
+                .onExitCommand { store.showJobs = false; share.showSheet = false; components.showSheet = false }
+            }
+            .transition(.opacity)
+        }
+    }
+
     var body: some View {
         GeometryReader { geo in
             let compact = geo.size.width < M.compactWidth
@@ -44,11 +63,8 @@ struct RootView: View {
             }
         }
         .background(Theme.chat.ignoresSafeArea())
-        .background(WindowGrabber())
         .frame(minWidth: 600, minHeight: 540)
-        .sheet(isPresented: $store.showJobs) { JobsView(inSheet: true).flatRoundSheet() }
-        .sheet(isPresented: $share.showSheet) { ShareSheet().flatRoundSheet() }
-        .sheet(isPresented: $components.showSheet) { ComponentsSheet().flatRoundSheet() }
+        .overlay { modal }
         .task(id: store.searchKey) {
             try? await Task.sleep(nanoseconds: store.query.isEmpty ? 50_000_000 : 450_000_000)
             if Task.isCancelled { return }
@@ -57,33 +73,12 @@ struct RootView: View {
     }
 }
 
-/// Donne à l'AppDelegate la fenêtre principale (barre de titre transparente, fond de l'appli).
-/// Règle Socle « Lancement centré » : au lancement, centrée sur l'écran du pointeur ; la position de la session précédente n'est jamais restaurée.
-struct WindowGrabber: NSViewRepresentable {
-    private static var centered = false
-    func makeNSView(context: Context) -> NSView {
-        let v = NSView()
-        DispatchQueue.main.async {
-            guard let w = v.window else { return }
-            w.titlebarAppearsTransparent = true
-            w.titleVisibility = .hidden
-            w.styleMask.insert(.fullSizeContentView)
-            w.isMovableByWindowBackground = false
-            w.isMovable = false   // déplacement uniquement par WindowDragArea (barre du haut)
-            w.backgroundColor = Theme.ns(0x131316, 0xece3d0)
-            AppDelegate.shared?.window = w
-            WindowButtons.keepAligned(w)
-            if !Self.centered { Self.centered = true; w.socleCenter() }
-        }
-        return v
-    }
-    func updateNSView(_ nsView: NSView, context: Context) {}
-}
-
-/// Boutons de fenêtre sur le même axe que la barre du haut (Socle, « Haut de la fenêtre » : x = 20, 43, 66 ; centre à mi-hauteur).
-/// macOS les replace à chaque redimensionnement ou changement de focus : on les recale après chacun.
+/// Boutons de fenêtre sur le même axe que la barre du haut (Socle, « Haut de la fenêtre » : x = 20, 43, 66 ; centre à mi-hauteur),
+/// barre à la taille de l'interface. macOS les replace à chaque redimensionnement ou changement de focus : on les recale après chacun.
 @MainActor
-enum WindowButtons {
+enum WindowChrome {
+    /// Taille de l'interface (1 : normale), lue aussi par `ZoomableWindow`.
+    static var scale: CGFloat = 1
     private static var observers: [NSObjectProtocol] = []
 
     static func keepAligned(_ w: NSWindow) {
@@ -92,17 +87,17 @@ enum WindowButtons {
                                             NSWindow.didBecomeMainNotification, NSWindow.didExitFullScreenNotification]
         observers = names.map { name in
             NotificationCenter.default.addObserver(forName: name, object: w, queue: .main) { [weak w] _ in
-                MainActor.assumeIsolated { if let w { place(w) } }
+                MainActor.assumeIsolated { if let w { placeButtons(w) } }
             }
         }
-        place(w)
-        DispatchQueue.main.async { place(w) }
+        placeButtons(w)
+        DispatchQueue.main.async { placeButtons(w) }
     }
 
-    private static func place(_ w: NSWindow) {
+    static func placeButtons(_ w: NSWindow) {
         guard !w.styleMask.contains(.fullScreen), let close = w.standardWindowButton(.closeButton),
               let container = close.superview?.superview else { return }
-        let h = M.topBar
+        let h = M.topBar * scale
         container.frame = NSRect(x: 0, y: w.frame.height - h, width: w.frame.width, height: h)
         close.superview?.frame = container.bounds
         for (i, kind) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
@@ -134,10 +129,10 @@ struct TopBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            brandText("mKOBO").font(.system(size: 15, weight: .bold)).fixedSize()
+            brandText("mKOBO").font(.ui(size: 15, weight: .bold)).fixedSize()
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.text2)
-                TextField(L.t("search.placeholder"), text: $store.query).textFieldStyle(.plain).font(.system(size: 13))
+                TextField(L.t("search.placeholder"), text: $store.query).textFieldStyle(.plain).font(.ui(size: 13))
                 if !store.query.isEmpty {
                     Button { store.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.text3) }.buttonStyle(.plain)
                 }
@@ -165,9 +160,9 @@ struct TopBar: View {
             HStack(spacing: 7) {
                 Circle().fill(!ready.isEmpty ? Theme.green : locked ? Theme.orange : Theme.text3).frame(width: 8, height: 8)
                 Text(ready.count == 1 ? ready[0].name : ready.isEmpty ? L.t(locked ? "pill.waiting" : "pill.noDevice") : L.t("pill.devices", ready.count))
-                    .font(.system(size: 12, weight: .medium)).lineLimit(1)
+                    .font(.ui(size: 12, weight: .medium)).lineLimit(1)
                 if ready.count == 1, !compact {
-                    Text("USB · " + L.t("pill.free", ByteCountFormatter.string(fromByteCount: ready[0].free, countStyle: .file))).font(.system(size: 11.5)).foregroundStyle(Theme.text2).lineLimit(1)
+                    Text("USB · " + L.t("pill.free", ByteCountFormatter.string(fromByteCount: ready[0].free, countStyle: .file))).font(.ui(size: 11.5)).foregroundStyle(Theme.text2).lineLimit(1)
                 }
             }
             .padding(.horizontal, 11).frame(height: M.topControl).background(Capsule().fill(Theme.fill)).fixedSize().contentShape(Capsule())
@@ -178,8 +173,8 @@ struct TopBar: View {
         Button { share.showSheet = true } label: {
             HStack(spacing: 6) {
                 if share.running { Circle().fill(Theme.green).frame(width: 8, height: 8) }
-                Image(systemName: "wifi").font(.system(size: 11.5, weight: .semibold))
-                if !compact { Text("Wi-Fi").font(.system(size: 12, weight: .medium)) }
+                Image(systemName: "wifi").font(.ui(size: 11.5, weight: .semibold))
+                if !compact { Text("Wi-Fi").font(.ui(size: 12, weight: .medium)) }
             }
             .padding(.horizontal, 11).frame(height: M.topControl).background(Capsule().fill(Theme.fill)).fixedSize().contentShape(Capsule())
         }.buttonStyle(.plain).help(L.t("share.title"))
@@ -188,9 +183,9 @@ struct TopBar: View {
     private var drivePill: some View {
         Button { if Prefs.drivePath == nil { AppDelegate.shared?.chooseDriveFolder() } else { NSWorkspace.shared.open(URL(fileURLWithPath: Prefs.drivePath!)) } } label: {
             HStack(spacing: 7) {
-                Image(systemName: "externaldrive.badge.icloud").font(.system(size: 12))
+                Image(systemName: "externaldrive.badge.icloud").font(.ui(size: 12))
                 if !compact {
-                    Text(Prefs.drivePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? L.t("pill.driveNone")).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                    Text(Prefs.drivePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? L.t("pill.driveNone")).font(.ui(size: 12, weight: .medium)).lineLimit(1)
                 }
             }
             .padding(.horizontal, 11).frame(height: M.topControl).background(Capsule().fill(Theme.fill)).fixedSize()
@@ -220,15 +215,15 @@ struct Sidebar: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Button { store.openKoboStore() } label: {
                                 HStack(spacing: 8) {
-                                    Image(systemName: "bag").font(.system(size: 12, weight: .semibold))
-                                    Text(L.t("store.kobo")).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                                    Image(systemName: "bag").font(.ui(size: 12, weight: .semibold))
+                                    Text(L.t("store.kobo")).font(.ui(size: 12.5, weight: .medium)).lineLimit(1)
                                     Spacer(minLength: 0)
-                                    Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.text2)
+                                    Image(systemName: "arrow.up.right").font(.ui(size: 10, weight: .semibold)).foregroundStyle(Theme.text2)
                                 }
                                 .padding(.horizontal, 10).frame(height: 32).frame(maxWidth: .infinity)
                                 .background(Capsule().fill(Theme.fill)).contentShape(Capsule())
                             }.buttonStyle(.plain)
-                            Text(L.t("store.koboHelp")).font(.system(size: 11)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                            Text(L.t("store.koboHelp")).font(.ui(size: 11)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     section(L.t("side.langs")) {
@@ -239,7 +234,7 @@ struct Sidebar: View {
                             }
                         }
                     }
-                    Text(L.t("side.audioNote")).font(.system(size: 11.5)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                    Text(L.t("side.audioNote")).font(.ui(size: 11.5)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(compact ? 8 : 12)
@@ -250,12 +245,12 @@ struct Sidebar: View {
     private func navItem(_ s: Screen, _ symbol: String, _ color: Color, _ title: String, _ badge: String) -> some View {
         Button { store.screen = s } label: {
             HStack(spacing: 10) {
-                Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                Image(systemName: symbol).font(.ui(size: 12, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: 24, height: 24).background(RoundedRectangle(cornerRadius: 24 * 0.27, style: .continuous).fill(color))
                 if !compact {
-                    Text(title).font(.system(size: 13, weight: store.screen == s ? .semibold : .medium))
+                    Text(title).font(.ui(size: 13, weight: store.screen == s ? .semibold : .medium))
                     Spacer()
-                    if !badge.isEmpty { Text(badge).font(.system(size: 11.5)).foregroundStyle(Theme.text2) }
+                    if !badge.isEmpty { Text(badge).font(.ui(size: 11.5)).foregroundStyle(Theme.text2) }
                 }
             }
             .padding(.horizontal, compact ? 0 : 8).frame(maxWidth: .infinity, alignment: compact ? .center : .leading).frame(height: 34)
@@ -266,7 +261,7 @@ struct Sidebar: View {
 
     private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title.uppercased()).font(.system(size: 10.5, weight: .semibold)).tracking(0.4).foregroundStyle(Theme.text2)
+            Text(title.uppercased()).font(.ui(size: 10.5, weight: .semibold)).tracking(0.4).foregroundStyle(Theme.text2)
             content()
         }
     }
@@ -276,13 +271,13 @@ struct Sidebar: View {
         return Button { if on { store.enabled.remove(s) } else { store.enabled.insert(s) } } label: {
             HStack(spacing: 9) {
                 RoundedRectangle(cornerRadius: 4).fill(on ? Theme.accent : Theme.fill2).frame(width: 15, height: 15)
-                    .overlay { if on { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.white) } }
-                Text(s.name).font(.system(size: 12.5)).lineLimit(1)
+                    .overlay { if on { Image(systemName: "checkmark").font(.ui(size: 9, weight: .bold)).foregroundStyle(.white) } }
+                Text(s.name).font(.ui(size: 12.5)).lineLimit(1)
                 Spacer(minLength: 4)
                 if on, let err = store.sourceError[s] {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(Theme.orange).help(L.t("side.sourceDown", err))
+                    Image(systemName: "exclamationmark.triangle.fill").font(.ui(size: 11)).foregroundStyle(Theme.orange).help(L.t("side.sourceDown", err))
                 } else if on, let n = store.sourceCount[s] {
-                    Text("\(n)").font(.system(size: 11.5)).foregroundStyle(Theme.text2)
+                    Text("\(n)").font(.ui(size: 11.5)).foregroundStyle(Theme.text2)
                 }
             }
             .padding(.horizontal, 7).frame(height: 28).contentShape(Rectangle())
@@ -371,9 +366,9 @@ struct DiscoverView: View {
             }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "globe").font(.system(size: 12))
-                Text(store.langs.isEmpty ? L.t("lang.all") : ["fr", "en", "es", "it"].filter { store.langs.contains($0) }.map { $0.uppercased() }.joined(separator: " · ")).font(.system(size: 12.5, weight: .medium))
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.text2)
+                Image(systemName: "globe").font(.ui(size: 12))
+                Text(store.langs.isEmpty ? L.t("lang.all") : ["fr", "en", "es", "it"].filter { store.langs.contains($0) }.map { $0.uppercased() }.joined(separator: " · ")).font(.ui(size: 12.5, weight: .medium))
+                Image(systemName: "chevron.down").font(.ui(size: 9, weight: .semibold)).foregroundStyle(Theme.text2)
             }
             .padding(.horizontal, 12).frame(height: 30).background(Capsule().fill(Theme.fill))
         }
@@ -384,8 +379,8 @@ struct DiscoverView: View {
         let on = store.typeFilter == k
         return Button { store.typeFilter = k } label: {
             HStack(spacing: 4) {
-                Text(title).font(.system(size: 12.5, weight: on ? .semibold : .regular))
-                Text("\(store.count(k))").font(.system(size: 11.5)).foregroundStyle(Theme.text2)
+                Text(title).font(.ui(size: 12.5, weight: on ? .semibold : .regular))
+                Text("\(store.count(k))").font(.ui(size: 11.5)).foregroundStyle(Theme.text2)
             }
             .padding(.horizontal, 12).padding(.vertical, 5)
             .background(Capsule().fill(on ? Theme.win : .clear).shadow(color: .black.opacity(on ? 0.12 : 0), radius: 1.5, y: 1))
@@ -394,7 +389,7 @@ struct DiscoverView: View {
 
     private func viewButton(_ mode: String, _ symbol: String) -> some View {
         Button { store.viewMode = mode } label: {
-            Image(systemName: symbol).font(.system(size: 12)).frame(width: 30, height: 24)
+            Image(systemName: symbol).font(.ui(size: 12)).frame(width: 30, height: 24)
                 .foregroundStyle(store.viewMode == mode ? Theme.text : Theme.text2)
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(store.viewMode == mode ? Theme.win : .clear))
         }.buttonStyle(.plain).help(L.t(mode == "grid" ? "view.grid" : "view.list"))
@@ -405,7 +400,7 @@ struct DiscoverView: View {
             Button { Task { await store.loadMore() } } label: {
                 HStack(spacing: 8) {
                     if store.loadingMore { ProgressView().controlSize(.small) }
-                    Text(L.t("more.results")).font(.system(size: 12.5, weight: .medium))
+                    Text(L.t("more.results")).font(.ui(size: 12.5, weight: .medium))
                 }
                 .padding(.horizontal, 16).frame(height: 32).background(Capsule().fill(Theme.fill))
             }
@@ -428,11 +423,11 @@ struct DiscoverView: View {
             Spacer()
             if store.loading { ProgressView().controlSize(.large); Text(L.t("empty.loading")).foregroundStyle(Theme.text2) }
             else {
-                Image(systemName: "books.vertical").font(.system(size: 34)).foregroundStyle(Theme.text3)
+                Image(systemName: "books.vertical").font(.ui(size: 34)).foregroundStyle(Theme.text3)
                 Text(store.query.isEmpty ? L.t(store.typeFilter == .comic ? "empty.comicHint" : "empty.none") : L.t("empty.noresult", store.query)).foregroundStyle(Theme.text2)
                     .multilineTextAlignment(.center).frame(maxWidth: 380)
                 ForEach(store.sourceError.sorted { $0.key.rawValue < $1.key.rawValue }, id: \.key) { s, e in
-                    Text(L.t("side.sourceDown2", s.name, e)).font(.system(size: 11.5)).foregroundStyle(Theme.orange)
+                    Text(L.t("side.sourceDown2", s.name, e)).font(.ui(size: 11.5)).foregroundStyle(Theme.orange)
                 }
             }
             Spacer()
@@ -479,16 +474,16 @@ struct CoverView: View {
                 if checkbox {
                     Circle().fill(selected ? Color.white : Color.black.opacity(0.45)).frame(width: 22, height: 22)
                         .overlay(Circle().strokeBorder(.white, lineWidth: 2))
-                        .overlay { if selected { Image(systemName: "checkmark").font(.system(size: 11, weight: .heavy)).foregroundStyle(.black) } }
+                        .overlay { if selected { Image(systemName: "checkmark").font(.ui(size: 11, weight: .heavy)).foregroundStyle(.black) } }
                         .shadow(color: .black.opacity(0.4), radius: 2, y: 1)
                 }
                 Spacer()
-                Text(book.formatBadge).font(.system(size: 9.5, weight: .bold)).tracking(0.3).foregroundStyle(.white)
+                Text(book.formatBadge).font(.ui(size: 9.5, weight: .bold)).tracking(0.3).foregroundStyle(.white)
                     .padding(.horizontal, 6).padding(.vertical, 2).background(RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.55)))
             }
             Spacer()
             if book.kind == .audio {
-                HStack { Spacer(); Image(systemName: "headphones").font(.system(size: 12, weight: .semibold)).foregroundStyle(.black.opacity(0.75))
+                HStack { Spacer(); Image(systemName: "headphones").font(.ui(size: 12, weight: .semibold)).foregroundStyle(.black.opacity(0.75))
                     .frame(width: 26, height: 26).background(Circle().fill(.white.opacity(0.9))) }
             }
         }.padding(8)
@@ -498,8 +493,8 @@ struct CoverView: View {
         if !small {
             VStack(alignment: .leading) {
                 Spacer()
-                Text(book.title).font(.system(size: 14, weight: .semibold, design: .serif)).foregroundStyle(.white).lineLimit(4).multilineTextAlignment(.leading)
-                if !book.author.isEmpty { Text(book.author.uppercased()).font(.system(size: 9.5, weight: .medium)).tracking(0.3).foregroundStyle(.white.opacity(0.8)).lineLimit(1).padding(.top, 2) }
+                Text(book.title).font(.ui(size: 14, weight: .semibold, design: .serif)).foregroundStyle(.white).lineLimit(4).multilineTextAlignment(.leading)
+                if !book.author.isEmpty { Text(book.author.uppercased()).font(.ui(size: 9.5, weight: .medium)).tracking(0.3).foregroundStyle(.white.opacity(0.8)).lineLimit(1).padding(.top, 2) }
             }.padding(10).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 30)
         }
     }
@@ -514,8 +509,8 @@ struct BookCard: View {
         VStack(alignment: .leading, spacing: 0) {
             CoverView(book: book, selected: sel).contentShape(Rectangle()).onTapGesture { store.toggle(book) }
             VStack(alignment: .leading, spacing: 2) {
-                Text(book.title).font(.system(size: 13, weight: .semibold)).lineLimit(1).help(book.title)
-                Text([book.author, book.source.name].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 12)).foregroundStyle(Theme.text2).lineLimit(1)
+                Text(book.title).font(.ui(size: 13, weight: .semibold)).lineLimit(1).help(book.title)
+                Text([book.author, book.source.name].filter { !$0.isEmpty }.joined(separator: " · ")).font(.ui(size: 12)).foregroundStyle(Theme.text2).lineLimit(1)
                 HStack(spacing: 5) {
                     if !book.language.isEmpty { StatusPill(text: book.language.uppercased(), color: Theme.text2) }
                     if !book.sizeText.isEmpty { StatusPill(text: book.sizeText, color: Theme.text2) }
@@ -540,16 +535,16 @@ struct BookRow: View {
     var body: some View {
         let sel = store.selection[book.id] != nil
         HStack(spacing: 12) {
-            Image(systemName: sel ? "checkmark.circle.fill" : "circle").font(.system(size: 17)).foregroundStyle(sel ? Theme.accent : Theme.text3).frame(width: 24)
+            Image(systemName: sel ? "checkmark.circle.fill" : "circle").font(.ui(size: 17)).foregroundStyle(sel ? Theme.accent : Theme.text3).frame(width: 24)
             CoverView(book: book, small: true).frame(width: 34)
             VStack(alignment: .leading, spacing: 1) {
-                Text(book.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text([book.author, book.source.name].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 12)).foregroundStyle(Theme.text2).lineLimit(1)
+                Text(book.title).font(.ui(size: 13, weight: .semibold)).lineLimit(1)
+                Text([book.author, book.source.name].filter { !$0.isEmpty }.joined(separator: " · ")).font(.ui(size: 12)).foregroundStyle(Theme.text2).lineLimit(1)
             }.frame(maxWidth: .infinity, alignment: .leading)
             if !compact {
-                HStack(spacing: 5) { Image(systemName: book.kind.symbol); Text(L.t(book.kind.l10nKey)) }.font(.system(size: 11.5)).foregroundStyle(book.kind.color).frame(width: 84, alignment: .leading)
-                Text("\(book.formatBadge) \(book.sizeText.isEmpty ? "" : "· " + book.sizeText)").font(.system(size: 12)).foregroundStyle(Theme.text2).frame(width: 130, alignment: .leading)
-                Text(book.language.uppercased()).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.text2).frame(width: 28)
+                HStack(spacing: 5) { Image(systemName: book.kind.symbol); Text(L.t(book.kind.l10nKey)) }.font(.ui(size: 11.5)).foregroundStyle(book.kind.color).frame(width: 84, alignment: .leading)
+                Text("\(book.formatBadge) \(book.sizeText.isEmpty ? "" : "· " + book.sizeText)").font(.ui(size: 12)).foregroundStyle(Theme.text2).frame(width: 130, alignment: .leading)
+                Text(book.language.uppercased()).font(.ui(size: 11, weight: .bold)).foregroundStyle(Theme.text2).frame(width: 28)
             }
             compat(book, short: compact).frame(width: compact ? 66 : 120, alignment: .trailing)
             Button { store.inspected = book } label: { Image(systemName: "info.circle") }.buttonStyle(.plain).foregroundStyle(Theme.text2).help(L.t("row.details"))
@@ -581,8 +576,8 @@ struct SendBar: View {
             return (known > 0 ? ByteCountFormatter.string(fromByteCount: known, countStyle: .file) + " · " : "") + L.t("send.readyFor", t.name)
         }()
         let label = VStack(alignment: .leading, spacing: 1) {
-            Text(L.t(n > 1 ? "send.countMany" : "send.countOne", n)).font(.system(size: 13, weight: .bold)).lineLimit(1)
-            Text(note).font(.system(size: 11.5)).foregroundStyle(unreadable > 0 ? Theme.orange : Theme.text2).lineLimit(1)
+            Text(L.t(n > 1 ? "send.countMany" : "send.countOne", n)).font(.ui(size: 13, weight: .bold)).lineLimit(1)
+            Text(note).font(.ui(size: 11.5)).foregroundStyle(unreadable > 0 ? Theme.orange : Theme.text2).lineLimit(1)
         }
         let clear = Button { store.selection = [:] } label: { Image(systemName: "xmark") }.buttonStyle(PillButtonStyle(round: true)).help(L.t("send.clear"))
         return ViewThatFits(in: .horizontal) {
@@ -617,7 +612,7 @@ struct SendBar: View {
                     Divider()
                     Button(L.t("send.all")) { store.send(to: ready.map { .device($0.id) }) }
                 } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                    Image(systemName: "chevron.down").font(.ui(size: 11, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 30, height: 34).background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.accent))
                 }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
@@ -644,14 +639,14 @@ struct Inspector: View {
             HStack(alignment: .top, spacing: 14) {
                 CoverView(book: b, checkbox: false).frame(width: 118)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(b.title).font(.system(size: 17, weight: .bold)).fixedSize(horizontal: false, vertical: true)
-                    if !b.author.isEmpty { Text(b.author).font(.system(size: 12.5)).foregroundStyle(Theme.text2) }
+                    Text(b.title).font(.ui(size: 17, weight: .bold)).fixedSize(horizontal: false, vertical: true)
+                    if !b.author.isEmpty { Text(b.author).font(.ui(size: 12.5)).foregroundStyle(Theme.text2) }
                     HStack(spacing: 5) {
                         StatusPill(text: L.t(b.kind.l10nKey), color: b.kind.color)
                         if !b.language.isEmpty { StatusPill(text: b.language.uppercased(), color: Theme.text2) }
                         if !b.year.isEmpty { StatusPill(text: b.year, color: Theme.text2) }
                     }
-                    Text(L.t("fiche.source", b.source.name)).font(.system(size: 12)).foregroundStyle(Theme.text2)
+                    Text(L.t("fiche.source", b.source.name)).font(.ui(size: 12)).foregroundStyle(Theme.text2)
                     compat(b)
                 }
                 Spacer(minLength: 0)
@@ -661,13 +656,13 @@ struct Inspector: View {
                     if !b.summary.isEmpty { SummaryText(text: b.summary).id(b.id) }
                     VStack(alignment: .leading, spacing: 6) {
                         header(L.t("fiche.files"))
-                        if b.files.isEmpty { HStack { ProgressView().controlSize(.small); Text(L.t("empty.loading")).font(.system(size: 12)).foregroundStyle(Theme.text2) } }
+                        if b.files.isEmpty { HStack { ProgressView().controlSize(.small); Text(L.t("empty.loading")).font(.ui(size: 12)).foregroundStyle(Theme.text2) } }
                         ForEach(b.files) { f in
                             HStack {
                                 Image(systemName: "doc").foregroundStyle(Theme.text2)
-                                Text(f.format).font(.system(size: 12.5, weight: .semibold))
+                                Text(f.format).font(.ui(size: 12.5, weight: .semibold))
                                 Spacer()
-                                if let s = f.size { Text(ByteCountFormatter.string(fromByteCount: s, countStyle: .file)).font(.system(size: 12)).foregroundStyle(Theme.text2) }
+                                if let s = f.size { Text(ByteCountFormatter.string(fromByteCount: s, countStyle: .file)).font(.ui(size: 12)).foregroundStyle(Theme.text2) }
                                 if f.ext == "epub", Prefs.kepub, Kepubify.path != nil { StatusPill(text: L.t("fiche.kepubAuto"), color: Theme.accent) }
                             }.padding(.horizontal, 12).frame(height: 38).background(RoundedRectangle(cornerRadius: M.radius, style: .continuous).fill(Theme.fill))
                         }
@@ -676,7 +671,7 @@ struct Inspector: View {
                         VStack(alignment: .leading, spacing: 6) {
                             header(L.t("fiche.others"))
                             ForEach(b.alternatives) { a in
-                                HStack { Text(a.source.name).font(.system(size: 12.5)); Spacer(); Text(a.formatBadge).font(.system(size: 12)).foregroundStyle(Theme.text2) }
+                                HStack { Text(a.source.name).font(.ui(size: 12.5)); Spacer(); Text(a.formatBadge).font(.ui(size: 12)).foregroundStyle(Theme.text2) }
                                     .padding(.horizontal, 12).frame(height: 34).background(RoundedRectangle(cornerRadius: M.radius, style: .continuous).fill(Theme.fill))
                                     .contentShape(Rectangle()).onTapGesture { store.inspected = a }
                             }
@@ -698,7 +693,7 @@ struct Inspector: View {
         .task(id: book.id) { resolved = nil; resolved = await store.resolveFiles(book) }
     }
 
-    private func header(_ s: String) -> some View { Text(s.uppercased()).font(.system(size: 10.5, weight: .semibold)).tracking(0.4).foregroundStyle(Theme.text2) }
+    private func header(_ s: String) -> some View { Text(s.uppercased()).font(.ui(size: 10.5, weight: .semibold)).tracking(0.4).foregroundStyle(Theme.text2) }
 }
 
 // MARK: Envois
@@ -710,7 +705,7 @@ struct JobsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(L.t("jobs.title")).font(.system(size: 17, weight: .bold))
+                Text(L.t("jobs.title")).font(.ui(size: 17, weight: .bold))
                 Spacer()
                 if store.jobs.contains(where: { $0.stage == .done || $0.stage == .failed }) { Button(L.t("jobs.clear")) { store.clearFinished() }.buttonStyle(PillButtonStyle()) }
                 if inSheet { Button(L.t("jobs.close")) { store.showJobs = false }.buttonStyle(PillButtonStyle(prominent: true)) }
@@ -736,29 +731,29 @@ struct JobRow: View {
             CoverView(book: job.book, small: true).frame(width: 30)
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(job.book.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Text(job.book.title).font(.ui(size: 13, weight: .semibold)).lineLimit(1)
                     StatusPill(text: store.label(job.dest), color: job.dest == .drive ? Theme.orange : job.dest == .wifi ? Theme.green : Theme.accent)
                 }
                 if job.stage == .failed {
-                    Text(job.error ?? "").font(.system(size: 11.5)).foregroundStyle(Theme.red).lineLimit(2)
+                    Text(job.error ?? "").font(.ui(size: 11.5)).foregroundStyle(Theme.red).lineLimit(2)
                 } else if job.stage == .done, job.finalURL?.pathExtension == "mp3z" {
-                    Text(L.t("jobs.ejectAudio")).font(.system(size: 11.5)).foregroundStyle(Theme.text2).lineLimit(2)
+                    Text(L.t("jobs.ejectAudio")).font(.ui(size: 11.5)).foregroundStyle(Theme.text2).lineLimit(2)
                 } else {
                     HStack(spacing: 6) {
                         ForEach(steps, id: \.0.rawValue) { st, key in
                             let done = job.stage.rawValue > st.rawValue, cur = job.stage == st
-                            Text((done ? "✓ " : "") + L.t(key)).font(.system(size: 10.5, weight: cur ? .semibold : .regular))
+                            Text((done ? "✓ " : "") + L.t(key)).font(.ui(size: 10.5, weight: cur ? .semibold : .regular))
                                 .foregroundStyle(done ? Theme.green : (cur ? Theme.accent : Theme.text2))
-                            if st != .copy { Text("›").font(.system(size: 10.5)).foregroundStyle(Theme.text3) }
+                            if st != .copy { Text("›").font(.ui(size: 10.5)).foregroundStyle(Theme.text3) }
                         }
                     }
                 }
             }
             Spacer(minLength: 8)
             switch job.stage {
-            case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.green).font(.system(size: 18))
+            case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.green).font(.ui(size: 18))
             case .failed: Button(L.t("jobs.retry")) { store.retry(job.id) }.buttonStyle(PillButtonStyle(height: 28))
-            case .waiting: Text(L.t("jobs.waiting")).font(.system(size: 11.5)).foregroundStyle(Theme.text2)
+            case .waiting: Text(L.t("jobs.waiting")).font(.ui(size: 11.5)).foregroundStyle(Theme.text2)
             default: ProgressView(value: job.progress).frame(width: 110)
             }
         }
@@ -796,33 +791,33 @@ struct DeviceView: View {
 
     private var lockedCard: some View {
         HStack(spacing: 12) {
-            Image(systemName: "lock").font(.system(size: 22)).foregroundStyle(Theme.orange)
-            Text(L.t("device.lockedHelp")).font(.system(size: 12)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+            Image(systemName: "lock").font(.ui(size: 22)).foregroundStyle(Theme.orange)
+            Text(L.t("device.lockedHelp")).font(.ui(size: 12)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }.padding(16).surface(radius: M.radius + 4, fill: Theme.solid)
     }
 
     private var disconnected: some View {
         VStack(spacing: 10) {
-            Image(systemName: "cable.connector").font(.system(size: 34)).foregroundStyle(Theme.text3)
-            Text(L.t("device.plug")).font(.system(size: 17, weight: .bold))
-            Text(L.t("device.plugHelp")).font(.system(size: 12)).foregroundStyle(Theme.text2).multilineTextAlignment(.center).frame(maxWidth: 420)
+            Image(systemName: "cable.connector").font(.ui(size: 34)).foregroundStyle(Theme.text3)
+            Text(L.t("device.plug")).font(.ui(size: 17, weight: .bold))
+            Text(L.t("device.plugHelp")).font(.ui(size: 12)).foregroundStyle(Theme.text2).multilineTextAlignment(.center).frame(maxWidth: 420)
         }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(.vertical, 30)
     }
 
     private func fileList(_ title: String, _ files: [DeviceBook]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("\(title.uppercased()) · \(files.count)").font(.system(size: 10.5, weight: .semibold)).tracking(0.4).foregroundStyle(Theme.text2)
+            Text("\(title.uppercased()) · \(files.count)").font(.ui(size: 10.5, weight: .semibold)).tracking(0.4).foregroundStyle(Theme.text2)
             VStack(spacing: 0) {
                 ForEach(files.prefix(60)) { f in
                     HStack {
                         Image(systemName: "doc.text").foregroundStyle(Theme.text2)
-                        Text(f.name).font(.system(size: 12.5)).lineLimit(1)
+                        Text(f.name).font(.ui(size: 12.5)).lineLimit(1)
                         Spacer()
-                        Text(ByteCountFormatter.string(fromByteCount: f.size, countStyle: .file)).font(.system(size: 11.5)).foregroundStyle(Theme.text2)
+                        Text(ByteCountFormatter.string(fromByteCount: f.size, countStyle: .file)).font(.ui(size: 11.5)).foregroundStyle(Theme.text2)
                     }.padding(.horizontal, 12).frame(height: 34)
                 }
-                if files.isEmpty { Text(L.t("device.empty")).font(.system(size: 12)).foregroundStyle(Theme.text2).padding(12) }
+                if files.isEmpty { Text(L.t("device.empty")).font(.ui(size: 12)).foregroundStyle(Theme.text2).padding(12) }
             }.surface(radius: M.radius, fill: Theme.solid)
         }
     }
@@ -855,15 +850,15 @@ struct ReaderCard: View {
         HStack(spacing: 18) {
             readerIcon()
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) { Text(r.name).font(.system(size: 17, weight: .bold)).lineLimit(1); readerTags(r) }
-                Text(line).font(.system(size: 12)).foregroundStyle(Theme.text2).lineLimit(1)
+                HStack(spacing: 8) { Text(r.name).font(.ui(size: 17, weight: .bold)).lineLimit(1); readerTags(r) }
+                Text(line).font(.ui(size: 12)).foregroundStyle(Theme.text2).lineLimit(1)
                 GeometryReader { g in
                     Capsule().fill(Theme.fill).overlay(alignment: .leading) {
                         Capsule().fill(Theme.accent).frame(width: g.size.width * min(1, Double(max(r.total - r.free, 0)) / Double(max(r.total, 1))))
                     }
                 }.frame(height: 6).padding(.top, 8).padding(.bottom, 2)
                 Text(L.t("device.space", ByteCountFormatter.string(fromByteCount: r.free, countStyle: .file), ByteCountFormatter.string(fromByteCount: r.total, countStyle: .file)))
-                    .font(.system(size: 11.5)).foregroundStyle(Theme.text2)
+                    .font(.ui(size: 11.5)).foregroundStyle(Theme.text2)
             }
             VStack(spacing: 6) {
                 if p.link == .disk { Button { dev.eject(r.id) } label: { Label(L.t("device.eject"), systemImage: "eject").frame(maxWidth: .infinity) }.buttonStyle(PillButtonStyle(prominent: true)) }
@@ -902,8 +897,8 @@ struct UnknownCard: View {
         HStack(alignment: .top, spacing: 18) {
             readerIcon()
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 8) { Text("« \(reader.model) »").font(.system(size: 17, weight: .bold)).lineLimit(1); readerTags(reader) }
-                Text(L.t("device.unknownHelp")).font(.system(size: 12)).foregroundStyle(Theme.text2).padding(.top, 3)
+                HStack(spacing: 8) { Text("« \(reader.model) »").font(.ui(size: 17, weight: .bold)).lineLimit(1); readerTags(reader) }
+                Text(L.t("device.unknownHelp")).font(.ui(size: 12)).foregroundStyle(Theme.text2).padding(.top, 3)
                 line(L.t("device.treatAs")) {
                     Menu { ForEach(Profile.diskChoices) { c in Button(c.name) { profile = c.id } } } label: { Text(p.name + " ▾") }
                         .menuStyle(.button).buttonStyle(PillButtonStyle()).menuIndicator(.hidden).fixedSize()
@@ -924,7 +919,7 @@ struct UnknownCard: View {
     }
 
     private func line<C: View>(_ title: String, @ViewBuilder _ control: () -> C) -> some View {
-        HStack { Text(title).font(.system(size: 13)); Spacer(minLength: 12); control() }
+        HStack { Text(title).font(.ui(size: 13)); Spacer(minLength: 12); control() }
             .padding(.vertical, 10).overlay(alignment: .bottom) { Rectangle().fill(Theme.sep).frame(height: 0.5) }
     }
 }
@@ -937,10 +932,10 @@ struct ShareSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text(L.t("share.title")).font(.system(size: 17, weight: .bold))
+                Text(L.t("share.title")).font(.ui(size: 17, weight: .bold))
                 StatusPill(text: L.t(share.running ? "share.on" : "share.off"), color: share.running ? Theme.green : Theme.text2)
             }
-            Text(L.t("share.network")).font(.system(size: 12)).foregroundStyle(Theme.text2).padding(.top, 4)
+            Text(L.t("share.network")).font(.ui(size: 12)).foregroundStyle(Theme.text2).padding(.top, 4)
             if share.running {
                 HStack(alignment: .top, spacing: 18) {
                     if let qr = share.qr() {
@@ -948,26 +943,26 @@ struct ShareSheet: View {
                             .background(RoundedRectangle(cornerRadius: 12).fill(.white))
                     }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(L.t("share.browser")).font(.system(size: 12)).foregroundStyle(Theme.text2)
-                        Text(share.address).font(.system(size: 19, weight: .semibold, design: .monospaced)).textSelection(.enabled)
-                        Text(L.t("share.code")).font(.system(size: 12)).foregroundStyle(Theme.text2).padding(.top, 8)
-                        Text(share.code.map(String.init).joined(separator: " ")).font(.system(size: 19, weight: .semibold, design: .monospaced))
-                        Text(L.t("share.opds", share.address + "/opds")).font(.system(size: 12)).foregroundStyle(Theme.text2).padding(.top, 8).textSelection(.enabled)
+                        Text(L.t("share.browser")).font(.ui(size: 12)).foregroundStyle(Theme.text2)
+                        Text(share.address).font(.ui(size: 19, weight: .semibold, design: .monospaced)).textSelection(.enabled)
+                        Text(L.t("share.code")).font(.ui(size: 12)).foregroundStyle(Theme.text2).padding(.top, 8)
+                        Text(share.code.map(String.init).joined(separator: " ")).font(.ui(size: 19, weight: .semibold, design: .monospaced))
+                        Text(L.t("share.opds", share.address + "/opds")).font(.ui(size: 12)).foregroundStyle(Theme.text2).padding(.top, 8).textSelection(.enabled)
                     }
                 }
                 .padding(.vertical, 12).overlay(alignment: .bottom) { Rectangle().fill(Theme.sep).frame(height: 0.5) }
                 HStack {
-                    Text(L.t(share.items.count > 1 ? "share.itemsMany" : "share.itemsOne", share.items.count)).font(.system(size: 13))
+                    Text(L.t(share.items.count > 1 ? "share.itemsMany" : "share.itemsOne", share.items.count)).font(.ui(size: 13))
                     Spacer()
                     if let end = share.stopAt {
                         TimelineView(.periodic(from: .now, by: 20)) { ctx in
-                            Text(L.t("share.stopsIn", max(1, Int(end.timeIntervalSince(ctx.date) / 60) + 1))).font(.system(size: 12)).foregroundStyle(Theme.text2)
+                            Text(L.t("share.stopsIn", max(1, Int(end.timeIntervalSince(ctx.date) / 60) + 1))).font(.ui(size: 12)).foregroundStyle(Theme.text2)
                         }
                     }
                 }
                 .padding(.vertical, 12).overlay(alignment: .bottom) { Rectangle().fill(Theme.sep).frame(height: 0.5) }
             } else {
-                Text(L.t("share.howTo")).font(.system(size: 13)).padding(.vertical, 16).fixedSize(horizontal: false, vertical: true)
+                Text(L.t("share.howTo")).font(.ui(size: 13)).padding(.vertical, 16).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
                 Spacer()
@@ -988,15 +983,15 @@ struct ComponentsSheet: View {
     var body: some View {
         let target = comp.target.flatMap { dev.reader($0) } ?? dev.ready.first { $0.profile.link == .mtp }
         VStack(alignment: .leading, spacing: 0) {
-            Text(L.t("comp.title")).font(.system(size: 17, weight: .bold))
-            Text(L.t("comp.help")).font(.system(size: 12)).foregroundStyle(Theme.text2).padding(.top, 4)
+            Text(L.t("comp.title")).font(.ui(size: 17, weight: .bold))
+            Text(L.t("comp.help")).font(.ui(size: 12)).foregroundStyle(Theme.text2).padding(.top, 4)
             row("kepubify", L.t("comp.kepubify"), "github.com/pgaskin/kepubify", comp.state(.kepubify), installed: Kepubify.path != nil) {
                 Button(L.t("comp.download")) { comp.installKepubify() }.buttonStyle(PillButtonStyle(prominent: true))
             }
             row("KOReader", target.map { L.t("comp.koreaderFor", $0.name) } ?? L.t("comp.koreader"), "github.com/koreader/koreader", comp.state(.koreader), installed: false) {
                 Button(L.t("comp.downloadCopy")) { if let t = target { comp.copyKOReader(to: t.id) } }.buttonStyle(PillButtonStyle(prominent: true)).disabled(target == nil)
             }
-            if comp.state(.koreader) == .done { Text(L.t("comp.koreaderDone")).font(.system(size: 12)).foregroundStyle(Theme.text2).padding(.top, 10).fixedSize(horizontal: false, vertical: true) }
+            if comp.state(.koreader) == .done { Text(L.t("comp.koreaderDone")).font(.ui(size: 12)).foregroundStyle(Theme.text2).padding(.top, 10).fixedSize(horizontal: false, vertical: true) }
             HStack { Spacer(); Button(L.t("jobs.close")) { comp.showSheet = false }.buttonStyle(PillButtonStyle()) }.padding(.top, 16)
         }
         .padding(22).frame(width: 600)
@@ -1005,9 +1000,9 @@ struct ComponentsSheet: View {
     private func row<C: View>(_ name: String, _ text: String, _ source: String, _ st: Components.Status, installed: Bool, @ViewBuilder _ action: () -> C) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(name).font(.system(size: 13, weight: .bold))
-                Text(text + " · " + source).font(.system(size: 12)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
-                if case .failed(let e) = st { Text(e).font(.system(size: 11.5)).foregroundStyle(Theme.red).lineLimit(2) }
+                Text(name).font(.ui(size: 13, weight: .bold))
+                Text(text + " · " + source).font(.ui(size: 12)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                if case .failed(let e) = st { Text(e).font(.ui(size: 11.5)).foregroundStyle(Theme.red).lineLimit(2) }
             }
             Spacer(minLength: 12)
             switch st {
@@ -1038,14 +1033,14 @@ struct SummaryText: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(showOriginal || translated == nil ? text : translated!)
-                .font(.system(size: 12.5)).foregroundStyle(Theme.text2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+                .font(.ui(size: 12.5)).foregroundStyle(Theme.text2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
                 .modifier(TranslateModifier(text: text, source: needsTranslation ? source : nil, target: L.code) { translated = $0 } failed: { failed = true })
             if translated != nil {
                 Button { showOriginal.toggle() } label: {
-                    Text(showOriginal ? L.t("summary.showTranslated") : L.t("summary.translated")).font(.system(size: 11)).foregroundStyle(Theme.text3)
+                    Text(showOriginal ? L.t("summary.showTranslated") : L.t("summary.translated")).font(.ui(size: 11)).foregroundStyle(Theme.text3)
                 }.buttonStyle(.plain)
             } else if needsTranslation && !failed {
-                Text(L.t("summary.translating")).font(.system(size: 11)).foregroundStyle(Theme.text3)
+                Text(L.t("summary.translating")).font(.ui(size: 11)).foregroundStyle(Theme.text3)
             }
         }
     }

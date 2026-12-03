@@ -7,16 +7,23 @@ struct MkoboApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
 
     var body: some Scene {
-        Window("mKOBO", id: "main") { RootView().tint(Theme.accent) }
-            .defaultSize(width: 1180, height: 760)
-            .windowStyle(.hiddenTitleBar)
+        // La fenêtre principale est une fenêtre AppKit (`ZoomableWindow`) : c'est elle qui garde l'interface nette à toutes les tailles.
+        Settings { EmptyView() }
             .commands {
                 CommandGroup(replacing: .newItem) {}
                 CommandGroup(replacing: .appInfo) { Button(L.t("menu.about")) { AppDelegate.shared?.showAbout() } }
                 CommandGroup(replacing: .appSettings) { Button(L.t("menu.settings")) { AppDelegate.shared?.showSettings() }.keyboardShortcut(",") }
+                CommandGroup(after: .toolbar) {
+                    // la frappe ⌥ + − 0 (et ⌘) est traitée par `InterfaceZoom.shortcut` dans le moniteur clavier
+                    Button(L.t("menu.zoomIn")) { Look.shared.step(1) }.keyboardShortcut("+", modifiers: .option)
+                    Button(L.t("menu.zoomOut")) { Look.shared.step(-1) }.keyboardShortcut("-", modifiers: .option)
+                    Button(L.t("menu.zoomReset")) { Look.shared.step(0) }.keyboardShortcut("0", modifiers: .option)
+                }
             }
     }
 }
+
+final class MainWindow: ZoomableWindow {}
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static var shared: AppDelegate?
@@ -29,6 +36,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppDelegate.shared = self
         UserDefaults.standard.register(defaults: ["autoUpdate": true])
         Prefs.applyTheme()
+        Look.shared.start()
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { e in
+            MainActor.assumeIsolated {
+                if let s = InterfaceZoom.shortcut(e) { Look.shared.step(s); return nil }
+                return e
+            }
+        }
+        makeWindow()
         Presence.shared.apply()
         DeviceMonitor.shared.start()
         UpdateEngine.shared.configure(repo: "mKOBO", lang: { L.code }, brandName: "mKOBO")
@@ -43,18 +58,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { showMain(); return true }
 
     @MainActor func showMain() {
+        if window == nil { makeWindow() }
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
     }
 
+    /// Fenêtre principale à la taille de l'interface choisie ; centrée au lancement (règle Socle), jamais à la position précédente.
+    @MainActor func makeWindow() {
+        let z = CGFloat(Look.shared.shown)
+        WindowChrome.scale = z
+        let shown = NSSize(width: (Look.base.width * z).rounded(), height: (Look.base.height * z).rounded())
+        let w = MainWindow(contentRect: NSRect(origin: .zero, size: shown), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        w.title = "mKOBO"
+        w.titlebarAppearsTransparent = true
+        w.titleVisibility = .hidden
+        w.titlebarSeparatorStyle = .none
+        w.isMovableByWindowBackground = false
+        w.isMovable = false   // déplacement uniquement par WindowDragArea (barre du haut)
+        w.backgroundColor = Theme.ns(0x131316, 0xece3d0)
+        w.isReleasedWhenClosed = false
+        let host = NSHostingController(rootView: ZoomedRoot())
+        host.sizingOptions = []
+        w.contentViewController = host
+        w.setContentSize(shown)
+        w.contentMinSize = NSSize(width: 600 * z, height: 540 * z)
+        window = w
+        WindowChrome.keepAligned(w)
+        w.socleCenter()
+        w.orderFront(nil)
+    }
+
+    /// Nouvelle taille d'interface : la fenêtre principale grandit ou rétrécit avec son contenu ; réglages et « À propos » sont refaits.
+    @MainActor func applyZoom() {
+        guard let w = window else { return }
+        InterfaceZoom.resize(w, to: CGFloat(Look.shared.shown), base: NSSize(width: 600, height: 540))
+        let reopen = settingsWindow?.isVisible == true
+        settingsWindow?.close(); settingsWindow = nil
+        aboutWindow?.close(); aboutWindow = nil
+        if reopen { showSettings() }
+    }
+
     @MainActor func showSettings() {
         if settingsWindow == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 720), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+            let z = CGFloat(Look.shared.shown)
+            let screen = (window?.screen ?? NSScreen.main)?.visibleFrame.height ?? 900
+            let size = NSSize(width: (560 * z).rounded(), height: min(720 * z, screen - 40).rounded())
+            let w = ZoomableWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.title = L.t("settings.title")
             w.titlebarAppearsTransparent = true
             w.backgroundColor = Theme.ns(0x131316, 0xece3d0)
-            w.contentView = NSHostingView(rootView: SettingsView().tint(Theme.accent))
+            w.contentView = NSHostingView(rootView: ZoomedContent(zoom: z) { SettingsView().tint(Theme.accent).id("\(Look.shared.legible)") })
             settingsWindow = w
         }
         recenterOnOpen(settingsWindow)      // règle Socle : fenêtre secondaire centrée sur la fenêtre de l'appli, à chaque ouverture
@@ -62,12 +116,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor func showAbout() {
         if aboutWindow == nil {
-            let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+            let w = ZoomableWindow(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.title = L.t("about.menu")
             w.titlebarAppearsTransparent = true
             w.backgroundColor = Theme.ns(0x131316, 0xece3d0)
-            let host = NSHostingView(rootView: AboutView())
+            let host = NSHostingView(rootView: Scaled { AboutView() })
             w.contentView = host
             w.setContentSize(host.fittingSize)
             aboutWindow = w
