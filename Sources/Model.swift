@@ -79,7 +79,7 @@ struct Book: Identifiable, Hashable, Sendable {
     /// Lisible sur la Kobo : tout sauf l'audio (la Kobo ne lit que les livres audio de sa boutique).
 }
 
-enum Destination: String, Sendable { case kobo, tablet, drive }
+enum Destination: Hashable, Sendable { case device(String), drive, wifi }
 
 enum Stage: Int, Sendable { case waiting, resolving, download, convert, copy, done, failed }
 

@@ -7,6 +7,8 @@ import Translation
 struct RootView: View {
     @ObservedObject var store = Store.shared
     @ObservedObject var dev = DeviceMonitor.shared
+    @ObservedObject var share = Share.shared
+    @ObservedObject var components = Components.shared
 
     var body: some View {
         GeometryReader { geo in
@@ -45,6 +47,8 @@ struct RootView: View {
         .background(WindowGrabber())
         .frame(minWidth: 600, minHeight: 540)
         .sheet(isPresented: $store.showJobs) { JobsView(inSheet: true).flatRoundSheet() }
+        .sheet(isPresented: $share.showSheet) { ShareSheet().flatRoundSheet() }
+        .sheet(isPresented: $components.showSheet) { ComponentsSheet().flatRoundSheet() }
         .task(id: store.searchKey) {
             try? await Task.sleep(nanoseconds: store.query.isEmpty ? 50_000_000 : 450_000_000)
             if Task.isCancelled { return }
@@ -126,6 +130,7 @@ struct TopBar: View {
     var compact: Bool
     @ObservedObject var store = Store.shared
     @ObservedObject var dev = DeviceMonitor.shared
+    @ObservedObject var share = Share.shared
 
     var body: some View {
         HStack(spacing: 10) {
@@ -141,8 +146,8 @@ struct TopBar: View {
             .background(Capsule().fill(Theme.fill))
             .padding(.leading, 6)
             Spacer(minLength: 8)
-            if dev.device != nil || dev.tablet == .none { koboPill }
-            if dev.tablet != .none { tabletPill }
+            devicesPill
+            wifiPill
             drivePill
             Button { AppDelegate.shared?.showSettings() } label: { Image(systemName: "gearshape") }.buttonStyle(PillButtonStyle(round: true, height: M.topControl)).help(L.t("menu.settings"))
         }
@@ -153,28 +158,31 @@ struct TopBar: View {
         .background(Theme.chrome)
     }
 
-    private var koboPill: some View {
-        HStack(spacing: 7) {
-            Circle().fill(dev.device != nil ? Theme.green : Theme.text3).frame(width: 8, height: 8)
-            Text(dev.device?.model ?? L.t("pill.koboOff")).font(.system(size: 12, weight: .medium)).lineLimit(1)
-            if let d = dev.device, !compact {
-                Text("USB · " + L.t("pill.free", ByteCountFormatter.string(fromByteCount: d.free, countStyle: .file))).font(.system(size: 11.5)).foregroundStyle(Theme.text2).lineLimit(1)
+    /// Appareils branchés : le nom s'il n'y en a qu'un, sinon leur nombre ; ouvre « Mes appareils ».
+    private var devicesPill: some View {
+        let ready = dev.ready, locked = dev.readers.contains { $0.state != .ready }
+        return Button { store.screen = .device } label: {
+            HStack(spacing: 7) {
+                Circle().fill(!ready.isEmpty ? Theme.green : locked ? Theme.orange : Theme.text3).frame(width: 8, height: 8)
+                Text(ready.count == 1 ? ready[0].name : ready.isEmpty ? L.t(locked ? "pill.waiting" : "pill.noDevice") : L.t("pill.devices", ready.count))
+                    .font(.system(size: 12, weight: .medium)).lineLimit(1)
+                if ready.count == 1, !compact {
+                    Text("USB · " + L.t("pill.free", ByteCountFormatter.string(fromByteCount: ready[0].free, countStyle: .file))).font(.system(size: 11.5)).foregroundStyle(Theme.text2).lineLimit(1)
+                }
             }
-        }
-        .padding(.horizontal, 11).frame(height: M.topControl).background(Capsule().fill(Theme.fill)).fixedSize()
+            .padding(.horizontal, 11).frame(height: M.topControl).background(Capsule().fill(Theme.fill)).fixedSize().contentShape(Capsule())
+        }.buttonStyle(.plain)
     }
 
-    private var tabletPill: some View {
-        let t = dev.tabletDevice
-        return HStack(spacing: 7) {
-            Circle().fill(t != nil ? Theme.green : Theme.orange).frame(width: 8, height: 8)
-            Text(t?.model ?? L.t("pill.tabletLocked")).font(.system(size: 12, weight: .medium)).lineLimit(1)
-            if let t, !compact, dev.device == nil {
-                Text("USB · " + L.t("pill.free", ByteCountFormatter.string(fromByteCount: t.free, countStyle: .file))).font(.system(size: 11.5)).foregroundStyle(Theme.text2).lineLimit(1)
+    private var wifiPill: some View {
+        Button { share.showSheet = true } label: {
+            HStack(spacing: 6) {
+                if share.running { Circle().fill(Theme.green).frame(width: 8, height: 8) }
+                Image(systemName: "wifi").font(.system(size: 11.5, weight: .semibold))
+                if !compact { Text("Wi-Fi").font(.system(size: 12, weight: .medium)) }
             }
-        }
-        .padding(.horizontal, 11).frame(height: M.topControl).background(Capsule().fill(Theme.fill)).fixedSize()
-        .help(t == nil ? L.t("device.lockedHelp") : "")
+            .padding(.horizontal, 11).frame(height: M.topControl).background(Capsule().fill(Theme.fill)).fixedSize().contentShape(Capsule())
+        }.buttonStyle(.plain).help(L.t("share.title"))
     }
 
     private var drivePill: some View {
@@ -201,7 +209,7 @@ struct Sidebar: View {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(spacing: 2) {
                     navItem(.discover, "magnifyingglass", Theme.brand, L.t("nav.discover"), "")
-                    navItem(.device, "books.vertical", Color(hex: 0x6a5af0), L.t("nav.device"), DeviceMonitor.shared.device == nil && DeviceMonitor.shared.tabletDevice == nil ? "" : "\(DeviceMonitor.shared.books.count + DeviceMonitor.shared.tabletBooks.count)")
+                    navItem(.device, "books.vertical", Color(hex: 0x6a5af0), L.t("nav.device"), DeviceMonitor.shared.ready.isEmpty ? "" : "\(DeviceMonitor.shared.ready.count)")
                     navItem(.jobs, "arrow.up.right", Color(hex: 0x2fb36a), L.t("nav.jobs"), store.jobs.isEmpty ? "" : "\(store.jobs.count)")
                 }
                 if !compact {
@@ -558,46 +566,63 @@ struct BookRow: View {
 struct SendBar: View {
     @ObservedObject var store = Store.shared
     @ObservedObject var dev = DeviceMonitor.shared
-    @AppStorage("kepub") private var kepub = true
-
     var body: some View {
         let items = Array(store.selection.values)
         let n = items.count
+        let target = dev.defaultTarget
+        let p = target?.profile
         let audio = items.filter { $0.kind == .audio }.count
+        let unreadable = p.map { p in items.filter { b in Store.pick(b.files, for: p) == nil && !b.lazyFiles }.count } ?? 0
         let known = items.compactMap { $0.files.first?.size }.reduce(0, +)
+        let note: String = {
+            guard let t = target, let p else { return L.t("send.noTarget") }
+            if unreadable > 0 { return L.t("send.unreadable", unreadable, t.name) }
+            if audio > 0, p.audio == .mp3z { return L.t("send.audioNote", audio) }
+            return (known > 0 ? ByteCountFormatter.string(fromByteCount: known, countStyle: .file) + " · " : "") + L.t("send.readyFor", t.name)
+        }()
         let label = VStack(alignment: .leading, spacing: 1) {
             Text(L.t(n > 1 ? "send.countMany" : "send.countOne", n)).font(.system(size: 13, weight: .bold)).lineLimit(1)
-            Text(audio > 0 && !(dev.device == nil && dev.tabletDevice != nil) ? L.t("send.audioNote", audio) : (known > 0 ? ByteCountFormatter.string(fromByteCount: known, countStyle: .file) + " · " : "") + L.t(dev.device == nil && dev.tabletDevice != nil ? "send.allReadableTablet" : "send.allReadable"))
-                .font(.system(size: 11.5)).foregroundStyle(Theme.text2).lineLimit(1)
+            Text(note).font(.system(size: 11.5)).foregroundStyle(unreadable > 0 ? Theme.orange : Theme.text2).lineLimit(1)
         }
-        let kepubSwitch = Toggle(L.t("send.kepub"), isOn: Kepubify.path == nil ? .constant(false) : $kepub).toggleStyle(.switch).controlSize(.small)
-            .font(.system(size: 12)).foregroundStyle(Theme.text2).lineLimit(1).fixedSize()
-            .disabled(Kepubify.path == nil).help(Kepubify.path == nil ? L.t("send.kepubMissing") : L.t("send.kepubHelp"))
         let clear = Button { store.selection = [:] } label: { Image(systemName: "xmark") }.buttonStyle(PillButtonStyle(round: true)).help(L.t("send.clear"))
-        let koboOn = dev.device != nil, tabletOn = dev.tabletDevice != nil
         return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 14) {
-                label; if koboOn || !tabletOn { kepubSwitch }; Spacer(minLength: 6); clear
+            HStack(spacing: 12) {
+                label; Spacer(minLength: 6); clear
+                Button { store.send(to: .wifi) } label: { Label("Wi-Fi", systemImage: "wifi").lineLimit(1).fixedSize() }.buttonStyle(PillButtonStyle()).help(L.t("share.title"))
                 Button { driveSend() } label: { Label(L.t("send.drive"), systemImage: "externaldrive.badge.icloud").lineLimit(1).fixedSize() }.buttonStyle(PillButtonStyle())
-                if koboOn { deviceButton(L.t("send.kobo") + " ▸", .kobo) }
-                if tabletOn { deviceButton(L.t("send.tablet") + " ▸", .tablet) }
-                if !koboOn && !tabletOn { deviceButton(L.t("send.noDevice"), nil) }
+                deviceButton(target.map { L.t("send.to", $0.name) + " ▸" } ?? L.t("send.noDevice"))
             }
             HStack(spacing: 10) {
                 label; Spacer(minLength: 4); clear
+                Button { store.send(to: .wifi) } label: { Image(systemName: "wifi") }.buttonStyle(PillButtonStyle(round: true)).help(L.t("share.title"))
                 Button { driveSend() } label: { Image(systemName: "externaldrive.badge.icloud") }.buttonStyle(PillButtonStyle(round: true)).help(L.t("send.drive"))
-                if koboOn { deviceButton(L.t("send.koboShort") + " ▸", .kobo) }
-                if tabletOn { deviceButton(L.t("send.tabletShort") + " ▸", .tablet) }
-                if !koboOn && !tabletOn { deviceButton(L.t("send.noDeviceShort"), nil) }
+                deviceButton(target.map { $0.name + " ▸" } ?? L.t("send.noDeviceShort"))
             }
         }
         .padding(.leading, 18).padding(.trailing, 12).frame(height: 58)
         .surface(radius: M.radius + 4, floating: true)
     }
 
-    private func deviceButton(_ title: String, _ dest: Destination?) -> some View {
-        Button { if let dest { store.send(to: dest) } } label: { Text(title).lineLimit(1).fixedSize() }
-            .buttonStyle(PillButtonStyle(prominent: true)).disabled(dest == nil)
+    /// Bouton principal vers l'appareil par défaut ; avec plusieurs appareils, une flèche ouvre la liste.
+    private func deviceButton(_ title: String) -> some View {
+        let ready = dev.ready
+        return HStack(spacing: 2) {
+            Button { if let t = dev.defaultTarget { store.send(to: .device(t.id)) } } label: { Text(title).lineLimit(1).fixedSize() }
+                .buttonStyle(PillButtonStyle(prominent: true)).disabled(ready.isEmpty)
+            if ready.count > 1 {
+                Menu {
+                    ForEach(ready) { r in
+                        Button { store.send(to: .device(r.id)) } label: { Text(r.name + (r.id == dev.defaultTarget?.id ? "  ·  " + L.t("send.default") : "")) }
+                    }
+                    Divider()
+                    Button(L.t("send.all")) { store.send(to: ready.map { .device($0.id) }) }
+                } label: {
+                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 30, height: 34).background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.accent))
+                }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            }
+        }
     }
 
     private func driveSend() {
@@ -712,7 +737,7 @@ struct JobRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(job.book.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    StatusPill(text: job.dest == .kobo ? "Kobo" : job.dest == .tablet ? L.t("send.tabletShort") : "Drive", color: job.dest == .drive ? Theme.orange : Theme.accent)
+                    StatusPill(text: store.label(job.dest), color: job.dest == .drive ? Theme.orange : job.dest == .wifi ? Theme.green : Theme.accent)
                 }
                 if job.stage == .failed {
                     Text(job.error ?? "").font(.system(size: 11.5)).foregroundStyle(Theme.red).lineLimit(2)
@@ -746,67 +771,42 @@ struct JobRow: View {
 
 struct DeviceView: View {
     @ObservedObject var dev = DeviceMonitor.shared
+    @State private var shown: String?
 
     var body: some View {
+        let ready = dev.ready
+        let current = ready.first { $0.id == shown } ?? ready.first
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if dev.device == nil && dev.tablet == .none { disconnected.frame(minHeight: 360) }
-                if let d = dev.device {
-                    deviceCard(d)
-                    fileList(L.t("device.onKobo"), dev.books)
+            VStack(alignment: .leading, spacing: 10) {
+                if dev.readers.isEmpty { disconnected.frame(minHeight: 360) }
+                ForEach(dev.readers.sorted { order($0) < order($1) }) { r in
+                    switch r.state {
+                    case .ready: ReaderCard(reader: r, selected: r.id == current?.id && ready.count > 1).onTapGesture { shown = r.id }
+                    case .unknown: UnknownCard(reader: r)
+                    case .locked: lockedCard
+                    }
                 }
-                if let t = dev.tabletDevice {
-                    tabletCard(t)
-                    fileList(L.t("device.onTablet"), dev.tabletBooks)
-                } else if dev.tablet == .locked {
-                    HStack(spacing: 12) {
-                        Image(systemName: "lock").font(.system(size: 22)).foregroundStyle(Theme.orange)
-                        Text(L.t("device.lockedHelp")).font(.system(size: 12)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                    }.padding(16).surface(radius: M.radius + 4, fill: Theme.solid)
-                }
-                if Prefs.drivePath != nil { fileList(L.t("device.onDrive"), dev.driveFiles) }
+                if let c = current { fileList(L.t("device.on", c.name), dev.files[c.id] ?? []).padding(.top, 6) }
+                if Prefs.drivePath != nil { fileList(L.t("device.onDrive"), dev.driveFiles).padding(.top, 6) }
             }.padding(18)
         }
     }
 
-    private func deviceCard(_ d: KoboDevice) -> some View {
-        HStack(spacing: 18) {
-            RoundedRectangle(cornerRadius: 9).fill(Theme.stage).frame(width: 58, height: 80)
-                .overlay(RoundedRectangle(cornerRadius: 3).fill(Color(hex: 0xd8cfc0)).padding(.init(top: 6, leading: 6, bottom: 14, trailing: 6)))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(d.model).font(.system(size: 17, weight: .bold))
-                Text(L.t("device.line", d.firmware.isEmpty ? "—" : d.firmware, dev.books.count)).font(.system(size: 12)).foregroundStyle(Theme.text2)
-                ProgressView(value: Double(d.total - d.free), total: Double(max(d.total, 1))).tint(Theme.accent).padding(.top, 6)
-                Text(L.t("device.space", ByteCountFormatter.string(fromByteCount: d.free, countStyle: .file), ByteCountFormatter.string(fromByteCount: d.total, countStyle: .file)))
-                    .font(.system(size: 11.5)).foregroundStyle(Theme.text2)
-            }
-            Button { dev.eject() } label: { Label(L.t("device.eject"), systemImage: "eject") }.buttonStyle(PillButtonStyle(prominent: true))
-        }
-        .padding(16).surface(radius: M.radius + 4, fill: Theme.solid)
-    }
+    private func order(_ r: Reader) -> Int { r.state == .ready ? 0 : r.state == .unknown ? 1 : 2 }
 
-    private func tabletCard(_ t: TabletDevice) -> some View {
-        HStack(spacing: 18) {
-            RoundedRectangle(cornerRadius: 9).fill(Theme.stage).frame(width: 62, height: 90)
-                .overlay(RoundedRectangle(cornerRadius: 3).fill(Color(hex: 0xe8e8e8)).padding(5))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(t.model).font(.system(size: 17, weight: .bold))
-                Text(L.t("device.tabletLine", dev.tabletBooks.count)).font(.system(size: 12)).foregroundStyle(Theme.text2)
-                ProgressView(value: Double(max(t.total - t.free, 0)), total: Double(max(t.total, 1))).tint(Theme.accent).padding(.top, 6)
-                Text(L.t("device.space", ByteCountFormatter.string(fromByteCount: t.free, countStyle: .file), ByteCountFormatter.string(fromByteCount: t.total, countStyle: .file)))
-                    .font(.system(size: 11.5)).foregroundStyle(Theme.text2)
-                Text(L.t("device.readerHelp")).font(.system(size: 11.5)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(16).surface(radius: M.radius + 4, fill: Theme.solid)
+    private var lockedCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "lock").font(.system(size: 22)).foregroundStyle(Theme.orange)
+            Text(L.t("device.lockedHelp")).font(.system(size: 12)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }.padding(16).surface(radius: M.radius + 4, fill: Theme.solid)
     }
 
     private var disconnected: some View {
         VStack(spacing: 10) {
             Image(systemName: "cable.connector").font(.system(size: 34)).foregroundStyle(Theme.text3)
             Text(L.t("device.plug")).font(.system(size: 17, weight: .bold))
-            Text(L.t("device.plugHelp")).font(.system(size: 12)).foregroundStyle(Theme.text2).multilineTextAlignment(.center).frame(maxWidth: 380)
+            Text(L.t("device.plugHelp")).font(.system(size: 12)).foregroundStyle(Theme.text2).multilineTextAlignment(.center).frame(maxWidth: 420)
         }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(.vertical, 30)
     }
 
@@ -828,6 +828,197 @@ struct DeviceView: View {
     }
 }
 
+/// Pastilles d'un appareil : liaison (bleu) et état du profil (vert si reconnu et vérifié, orange sinon).
+@MainActor @ViewBuilder func readerTags(_ r: Reader) -> some View {
+    StatusPill(text: L.t(r.profile.link == .disk ? "device.linkDisk" : "device.linkMTP"), color: Theme.accent)
+    if r.state == .unknown { StatusPill(text: L.t("device.unknown"), color: Theme.orange) }
+    else if r.profile.generic { StatusPill(text: L.t("device.generic"), color: Theme.orange) }
+    else if r.profile.verified { StatusPill(text: L.t("device.known"), color: Theme.green) }
+    else { StatusPill(text: L.t("device.unverified"), color: Theme.orange) }
+}
+
+private func readerIcon() -> some View {
+    RoundedRectangle(cornerRadius: 9).fill(Theme.fill).frame(width: 58, height: 80)
+        .overlay(RoundedRectangle(cornerRadius: 3).fill(Color(hex: 0xd8cfc0)).padding(6))
+}
+
+struct ReaderCard: View {
+    var reader: Reader
+    var selected: Bool
+    @ObservedObject var dev = DeviceMonitor.shared
+
+    var body: some View {
+        let r = reader, p = r.profile
+        let formats = p.formats.filter { $0 != "kepub" || p.kepub }.map { $0 == "cbz" || $0 == "cbr" ? L.t("device.comics") : $0.uppercased() }
+        let line = ([r.name == r.model ? nil : r.model, p.link == .mtp ? L.t("device.mtpFolders") : Array(NSOrderedSet(array: formats)).compactMap { $0 as? String }.joined(separator: ", "),
+                     L.t("device.titles", dev.files[r.id]?.count ?? 0)] as [String?]).compactMap { $0 }.joined(separator: " · ")
+        HStack(spacing: 18) {
+            readerIcon()
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) { Text(r.name).font(.system(size: 17, weight: .bold)).lineLimit(1); readerTags(r) }
+                Text(line).font(.system(size: 12)).foregroundStyle(Theme.text2).lineLimit(1)
+                GeometryReader { g in
+                    Capsule().fill(Theme.fill).overlay(alignment: .leading) {
+                        Capsule().fill(Theme.accent).frame(width: g.size.width * min(1, Double(max(r.total - r.free, 0)) / Double(max(r.total, 1))))
+                    }
+                }.frame(height: 6).padding(.top, 8).padding(.bottom, 2)
+                Text(L.t("device.space", ByteCountFormatter.string(fromByteCount: r.free, countStyle: .file), ByteCountFormatter.string(fromByteCount: r.total, countStyle: .file)))
+                    .font(.system(size: 11.5)).foregroundStyle(Theme.text2)
+            }
+            VStack(spacing: 6) {
+                if p.link == .disk { Button { dev.eject(r.id) } label: { Label(L.t("device.eject"), systemImage: "eject").frame(maxWidth: .infinity) }.buttonStyle(PillButtonStyle(prominent: true)) }
+                if p.needsReader { Button { Components.shared.open(for: r.id) } label: { Text(L.t("device.installReader")).frame(maxWidth: .infinity) }.buttonStyle(PillButtonStyle()) }
+                Button { rename(r) } label: { Text(L.t("device.rename")).frame(maxWidth: .infinity) }.buttonStyle(PillButtonStyle())
+            }.fixedSize()
+        }
+        .padding(16).surface(radius: M.radius + 4, fill: Theme.solid)
+        .overlay { if selected { RoundedRectangle(cornerRadius: M.radius + 4, style: .continuous).strokeBorder(Theme.accent, lineWidth: 2) } }
+        .contentShape(Rectangle())
+    }
+
+    private func rename(_ r: Reader) {
+        let a = NSAlert()
+        a.messageText = L.t("device.renameTitle")
+        a.informativeText = L.t("device.renameHelp", r.model)
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = Prefs.nickname(r.id) ?? ""
+        field.placeholderString = r.model
+        a.accessoryView = field
+        a.addButton(withTitle: L.t("device.renameOK")); a.addButton(withTitle: L.t("jobs.close"))
+        a.window.initialFirstResponder = field
+        if a.runModal() == .alertFirstButtonReturn { dev.rename(r.id, field.stringValue) }
+    }
+}
+
+/// Appareil vu en USB mais inconnu : on peut quand même l'utiliser, en choisissant comment le traiter.
+struct UnknownCard: View {
+    var reader: Reader
+    @ObservedObject var dev = DeviceMonitor.shared
+    @State private var profile = "generic"
+    @State private var folder = "Books"
+
+    var body: some View {
+        let p = Profile.get(profile)
+        HStack(alignment: .top, spacing: 18) {
+            readerIcon()
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) { Text("« \(reader.model) »").font(.system(size: 17, weight: .bold)).lineLimit(1); readerTags(reader) }
+                Text(L.t("device.unknownHelp")).font(.system(size: 12)).foregroundStyle(Theme.text2).padding(.top, 3)
+                line(L.t("device.treatAs")) {
+                    Menu { ForEach(Profile.diskChoices) { c in Button(c.name) { profile = c.id } } } label: { Text(p.name + " ▾") }
+                        .menuStyle(.button).buttonStyle(PillButtonStyle()).menuIndicator(.hidden).fixedSize()
+                }
+                line(L.t("device.booksFolder")) {
+                    Menu { ForEach(["Books", "books", "ebooks", "mKOBO", "Documents"], id: \.self) { f in Button(f) { folder = f } } } label: { Text(folder + " ▾") }
+                        .menuStyle(.button).buttonStyle(PillButtonStyle()).menuIndicator(.hidden).fixedSize()
+                }
+                line(L.t("device.formats")) { HStack(spacing: 6) { ForEach(p.formats, id: \.self) { StatusPill(text: $0.uppercased(), color: Theme.green) } } }
+                HStack(spacing: 8) {
+                    Spacer()
+                    Button(L.t("device.ignore")) { dev.ignore(reader.id) }.buttonStyle(PillButtonStyle())
+                    Button(L.t("device.use")) { dev.adopt(reader.id, profile: profile, folder: folder) }.buttonStyle(PillButtonStyle(prominent: true))
+                }.padding(.top, 16)
+            }
+        }
+        .padding(16).surface(radius: M.radius + 4, fill: Theme.solid)
+    }
+
+    private func line<C: View>(_ title: String, @ViewBuilder _ control: () -> C) -> some View {
+        HStack { Text(title).font(.system(size: 13)); Spacer(minLength: 12); control() }
+            .padding(.vertical, 10).overlay(alignment: .bottom) { Rectangle().fill(Theme.sep).frame(height: 0.5) }
+    }
+}
+
+// MARK: Partage Wi-Fi
+
+struct ShareSheet: View {
+    @ObservedObject var share = Share.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(L.t("share.title")).font(.system(size: 17, weight: .bold))
+                StatusPill(text: L.t(share.running ? "share.on" : "share.off"), color: share.running ? Theme.green : Theme.text2)
+            }
+            Text(L.t("share.network")).font(.system(size: 12)).foregroundStyle(Theme.text2).padding(.top, 4)
+            if share.running {
+                HStack(alignment: .top, spacing: 18) {
+                    if let qr = share.qr() {
+                        Image(nsImage: qr).interpolation(.none).resizable().frame(width: 112, height: 112).padding(10)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(.white))
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L.t("share.browser")).font(.system(size: 12)).foregroundStyle(Theme.text2)
+                        Text(share.address).font(.system(size: 19, weight: .semibold, design: .monospaced)).textSelection(.enabled)
+                        Text(L.t("share.code")).font(.system(size: 12)).foregroundStyle(Theme.text2).padding(.top, 8)
+                        Text(share.code.map(String.init).joined(separator: " ")).font(.system(size: 19, weight: .semibold, design: .monospaced))
+                        Text(L.t("share.opds", share.address + "/opds")).font(.system(size: 12)).foregroundStyle(Theme.text2).padding(.top, 8).textSelection(.enabled)
+                    }
+                }
+                .padding(.vertical, 12).overlay(alignment: .bottom) { Rectangle().fill(Theme.sep).frame(height: 0.5) }
+                HStack {
+                    Text(L.t(share.items.count > 1 ? "share.itemsMany" : "share.itemsOne", share.items.count)).font(.system(size: 13))
+                    Spacer()
+                    if let end = share.stopAt {
+                        TimelineView(.periodic(from: .now, by: 20)) { ctx in
+                            Text(L.t("share.stopsIn", max(1, Int(end.timeIntervalSince(ctx.date) / 60) + 1))).font(.system(size: 12)).foregroundStyle(Theme.text2)
+                        }
+                    }
+                }
+                .padding(.vertical, 12).overlay(alignment: .bottom) { Rectangle().fill(Theme.sep).frame(height: 0.5) }
+            } else {
+                Text(L.t("share.howTo")).font(.system(size: 13)).padding(.vertical, 16).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                Spacer()
+                if share.running { Button(L.t("share.stop")) { share.stop() }.buttonStyle(PillButtonStyle()) }
+                Button(L.t("jobs.close")) { share.showSheet = false }.buttonStyle(PillButtonStyle(prominent: true))
+            }.padding(.top, 16)
+        }
+        .padding(22).frame(width: 600)
+    }
+}
+
+// MARK: Composants
+
+struct ComponentsSheet: View {
+    @ObservedObject var comp = Components.shared
+    @ObservedObject var dev = DeviceMonitor.shared
+
+    var body: some View {
+        let target = comp.target.flatMap { dev.reader($0) } ?? dev.ready.first { $0.profile.link == .mtp }
+        VStack(alignment: .leading, spacing: 0) {
+            Text(L.t("comp.title")).font(.system(size: 17, weight: .bold))
+            Text(L.t("comp.help")).font(.system(size: 12)).foregroundStyle(Theme.text2).padding(.top, 4)
+            row("kepubify", L.t("comp.kepubify"), "github.com/pgaskin/kepubify", comp.state(.kepubify), installed: Kepubify.path != nil) {
+                Button(L.t("comp.download")) { comp.installKepubify() }.buttonStyle(PillButtonStyle(prominent: true))
+            }
+            row("KOReader", target.map { L.t("comp.koreaderFor", $0.name) } ?? L.t("comp.koreader"), "github.com/koreader/koreader", comp.state(.koreader), installed: false) {
+                Button(L.t("comp.downloadCopy")) { if let t = target { comp.copyKOReader(to: t.id) } }.buttonStyle(PillButtonStyle(prominent: true)).disabled(target == nil)
+            }
+            if comp.state(.koreader) == .done { Text(L.t("comp.koreaderDone")).font(.system(size: 12)).foregroundStyle(Theme.text2).padding(.top, 10).fixedSize(horizontal: false, vertical: true) }
+            HStack { Spacer(); Button(L.t("jobs.close")) { comp.showSheet = false }.buttonStyle(PillButtonStyle()) }.padding(.top, 16)
+        }
+        .padding(22).frame(width: 600)
+    }
+
+    private func row<C: View>(_ name: String, _ text: String, _ source: String, _ st: Components.Status, installed: Bool, @ViewBuilder _ action: () -> C) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.system(size: 13, weight: .bold))
+                Text(text + " · " + source).font(.system(size: 12)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                if case .failed(let e) = st { Text(e).font(.system(size: 11.5)).foregroundStyle(Theme.red).lineLimit(2) }
+            }
+            Spacer(minLength: 12)
+            switch st {
+            case .working(let v): ProgressView(value: v).frame(width: 110)
+            case .done: StatusPill(text: L.t("comp.done"), color: Theme.green)
+            default: if installed { StatusPill(text: L.t("comp.installed"), color: Theme.green) } else { action() }
+            }
+        }
+        .padding(.vertical, 12).overlay(alignment: .bottom) { Rectangle().fill(Theme.sep).frame(height: 0.5) }
+    }
+}
 
 // MARK: Résumé traduit (traduction intégrée de macOS, locale et gratuite)
 

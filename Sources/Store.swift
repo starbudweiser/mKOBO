@@ -30,6 +30,8 @@ final class Store: ObservableObject {
     @Published var showBrowser = false
     let browser = KoboBrowser()
     var runner: Task<Void, Never>?
+    /// Fichiers déjà téléchargés pendant la série d'envois en cours : un titre envoyé à plusieurs appareils n'est téléchargé qu'une fois.
+    var fetched: [URL: URL] = [:]
 
     private var raw: [SourceID: [Book]] = [:]
 
@@ -112,7 +114,7 @@ final class Store: ObservableObject {
     /// Formats qu'on peut envoyer sur la liseuse depuis un fichier téléchargé.
     static let sendableExts: Set<String> = ["epub", "kepub", "cbz", "cbr", "pdf"]
 
-    /// Envoie un fichier téléchargé depuis la boutique vers la Kobo, sinon la tablette, sinon le dossier Drive.
+    /// Envoie un fichier téléchargé depuis la boutique vers l'appareil par défaut, sinon le dossier Drive.
     func sendLocal(_ file: URL) {
         let ext = file.pathExtension.lowercased()
         let isComic = ["cbz", "cbr"].contains(ext)
@@ -120,7 +122,7 @@ final class Store: ObservableObject {
                         language: "", summary: "", source: .local, coverURL: nil, pageURL: nil,
                         files: [FileOption(format: ext.uppercased(), ext: ext, url: file, size: nil)], popularity: 0)
         selection[book.id] = book
-        send(to: DeviceMonitor.shared.device != nil ? .kobo : DeviceMonitor.shared.tabletDevice != nil ? .tablet : .drive)
+        send(to: DeviceMonitor.shared.defaultTarget.map { .device($0.id) } ?? .drive)
     }
 
     func toggle(_ b: Book) { if selection[b.id] != nil { selection[b.id] = nil } else { selection[b.id] = b } }

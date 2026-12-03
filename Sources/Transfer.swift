@@ -1,14 +1,14 @@
-// mKOBO — envoi : téléchargement, conversion KEPUB (kepubify s'il est présent), dépôt sur la Kobo, sur la tablette ou dans le dossier Google Drive.
+// mKOBO — envoi : téléchargement, conversion KEPUB (kepubify s'il est présent), dépôt sur un appareil (disque ou MTP), dans le dossier Google Drive ou dans le partage Wi-Fi.
 import AppKit
 import Foundation
 
 enum JobError: LocalizedError {
-    case noFile, noKobo, noTablet, noDrive, badFile, copy(String), kepub(String)
+    case noFile, noDevice, noAudio, noDrive, badFile, copy(String), kepub(String)
     var errorDescription: String? {
         switch self {
         case .noFile: L.t("err.nofile")
-        case .noKobo: L.t("err.nokobo")
-        case .noTablet: L.t("err.notablet")
+        case .noDevice: L.t("err.nodevice")
+        case .noAudio: L.t("err.noaudio")
         case .noDrive: L.t("err.nodrive")
         case .badFile: L.t("err.badfile")
         case .copy(let s): L.t("err.copy", s)
@@ -90,7 +90,7 @@ final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendabl
 enum Kepubify {
     /// Outil de conversion EPUB → KEPUB : dans l'appli, ou installé (Homebrew).
     static var path: String? {
-        let candidates = [Bundle.main.resourcePath.map { $0 + "/kepubify" }, "/opt/homebrew/bin/kepubify", "/usr/local/bin/kepubify"].compactMap { $0 }
+        let candidates = [Bundle.main.resourcePath.map { $0 + "/kepubify" }, Components.binDir.appendingPathComponent("kepubify").path, "/opt/homebrew/bin/kepubify", "/usr/local/bin/kepubify"].compactMap { $0 }
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
@@ -132,36 +132,38 @@ enum Naming {
 }
 
 extension Store {
-    /// Choix du fichier à envoyer : EPUB d'abord, puis BD, puis PDF ; l'audio n'a qu'un fichier.
-    static func pick(_ files: [FileOption], for dest: Destination) -> FileOption? {
-        for ext in ["epub", "cbz", "cbr", "pdf", "zip"] { if let f = files.first(where: { $0.ext == ext }), dest != .kobo || f.koboReadable { return f } }
-        return dest != .kobo ? files.first : nil
+    /// Choix du fichier à envoyer : EPUB d'abord, puis BD, puis PDF ; pour un appareil, seulement ce que son profil lit.
+    static func pick(_ files: [FileOption], for profile: Profile?) -> FileOption? {
+        for ext in ["epub", "cbz", "cbr", "pdf", "zip"] { if let f = files.first(where: { $0.ext == ext }), profile?.accepts(f) ?? true { return f } }
+        return profile == nil ? files.first : nil
     }
 
-    func destinationFolder(_ dest: Destination, _ book: Book) throws -> URL {
-        var root: URL
-        switch dest {
-        case .tablet: throw JobError.noTablet   // la tablette n'est pas un disque : voir sendToTablet
-        case .kobo:
-            guard let d = DeviceMonitor.shared.device else { throw JobError.noKobo }
-            root = d.volume.appendingPathComponent(Naming.clean(Prefs.koboFolder.isEmpty ? "mKOBO" : Prefs.koboFolder), isDirectory: true)
-        case .drive:
-            guard let p = Prefs.drivePath, FileManager.default.fileExists(atPath: p) else { throw JobError.noDrive }
-            root = URL(fileURLWithPath: p, isDirectory: true)
-        }
-        if Prefs.classifyByAuthor {
-            let author = Naming.clean(book.author.isEmpty ? L.t("job.unknownAuthor") : book.author)
-            root.appendPathComponent(dest == .kobo && book.kind == .audio ? Naming.ascii(author) : author, isDirectory: true)
-        }
+    func driveFolder(_ book: Book) throws -> URL {
+        guard let p = Prefs.drivePath, FileManager.default.fileExists(atPath: p) else { throw JobError.noDrive }
+        var root = URL(fileURLWithPath: p, isDirectory: true)
+        if Prefs.classifyByAuthor { root.appendPathComponent(Naming.clean(book.author.isEmpty ? L.t("job.unknownAuthor") : book.author), isDirectory: true) }
         do { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) } catch { throw JobError.copy(error.localizedDescription) }
         return root
     }
 
-    func send(to dest: Destination) {
+    /// Nom affiché d'une destination.
+    func label(_ dest: Destination) -> String {
+        switch dest {
+        case .device(let id): DeviceMonitor.shared.reader(id)?.name ?? L.t("err.nodevice")
+        case .drive: "Drive"
+        case .wifi: "Wi-Fi"
+        }
+    }
+
+    func send(to dest: Destination) { send(to: [dest]) }
+
+    /// Une destination par appareil (« Tous les appareils branchés » en donne plusieurs).
+    func send(to dests: [Destination]) {
         let picked = selection.values.sorted { $0.title < $1.title }
-        guard !picked.isEmpty else { return }
+        guard !picked.isEmpty, !dests.isEmpty else { return }
+        if dests.count == 1, case .device(let id) = dests[0] { Prefs.lastTarget = id }
         jobs.removeAll { $0.stage == .done || $0.stage == .failed }
-        jobs += picked.map { Job(book: $0, dest: dest) }
+        for d in dests { jobs += picked.map { Job(book: $0, dest: d) } }
         selection = [:]
         showJobs = true
         startRunner()
@@ -179,6 +181,8 @@ extension Store {
         runner = Task {
             while let job = jobs.first(where: { $0.stage == .waiting }) { await run(job) }
             runner = nil
+            fetched.values.forEach { try? FileManager.default.removeItem(at: $0) }
+            fetched = [:]
         }
     }
 
@@ -244,31 +248,57 @@ extension Store {
         return tracks
     }
 
-    /// Tablette : livres et BD dans Books/, livres audio en dossier de pistes dans Audiobooks/.
-    private func sendToTablet(_ file: URL, ext: String, job: Job, temps: inout [URL]) async throws {
-        guard DeviceMonitor.shared.tabletDevice != nil else { throw JobError.noTablet }
-        let id = job.id, book = job.book
-        let base = Naming.clean(Prefs.tabletFolder.isEmpty ? "mKOBO" : Prefs.tabletFolder)
-        let author = Naming.clean(book.author.isEmpty ? L.t("job.unknownAuthor") : book.author)
-        var path = [book.kind == .audio ? "Audiobooks" : "Books", base]
-        if Prefs.classifyByAuthor { path.append(author) }
+    /// Appareil : conversion selon son profil (KEPUB, livre audio), puis dépôt par son transport (disque ou MTP).
+    private func sendToDevice(_ source: URL, ext source_ext: String, job: Job, reader rid: String, temps: inout [URL]) async throws {
+        guard let r = DeviceMonitor.shared.reader(rid), r.state == .ready else { throw JobError.noDevice }
+        let id = job.id, book = job.book, p = r.profile
+        var file = source, ext = source_ext
+        if ext == "epub", p.kepub, Prefs.kepub, Kepubify.path != nil {
+            update(id) { $0.stage = .convert; $0.progress = 0 }
+            file = try await Kepubify.convert(file); temps.append(file); ext = "kepub.epub"
+        }
+        let audio = book.kind == .audio && ext == "zip"
+        let ascii = audio && p.audio == .mp3z   // le lecteur audio de la Kobo gère mal les accents
+        var path = r.basePath(book.kind)
+        if Prefs.classifyByAuthor {
+            let author = Naming.clean(book.author.isEmpty ? L.t("job.unknownAuthor") : book.author)
+            path.append(ascii ? Naming.ascii(author) : author)
+        }
         var files: [(url: URL, name: String)] = [(file, Naming.fileName(book, ext: ext))]
-        if book.kind == .audio, ext == "zip" {
+        if audio {
             update(id) { $0.stage = .convert; $0.progress = 0.5 }
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mKOBO-audio-\(UUID().uuidString)", isDirectory: true)
-            temps.append(dir)
-            let tracks = try await Task.detached { try Store.audioTracks(file, into: dir) }.value
-            var used: Set<String> = []
-            files = tracks.enumerated().map { i, u in
-                var name = Naming.clean(u.deletingPathExtension().lastPathComponent) + ".mp3"
-                if !used.insert(name.lowercased()).inserted { name = String(format: "%03d-", i + 1) + name; used.insert(name.lowercased()) }
-                return (u, name)
+            switch p.audio {
+            case .none: throw JobError.noAudio
+            case .mp3z:
+                let zip = file
+                file = try await Task.detached { try Store.flatAudioZip(zip) }.value; temps.append(file)
+                files = [(file, Naming.ascii(Naming.fileName(book, ext: "mp3z")))]
+            case .tracks:
+                let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mKOBO-audio-\(UUID().uuidString)", isDirectory: true)
+                temps.append(dir)
+                let zip = file
+                let tracks = try await Task.detached { try Store.audioTracks(zip, into: dir) }.value
+                var used: Set<String> = []
+                files = tracks.enumerated().map { i, u in
+                    var name = Naming.clean(u.deletingPathExtension().lastPathComponent) + ".mp3"
+                    if !used.insert(name.lowercased()).inserted { name = String(format: "%03d-", i + 1) + name; used.insert(name.lowercased()) }
+                    return (u, name)
+                }
+                path.append(Naming.clean(Prefs.nameWithAuthor && !book.author.isEmpty ? "\(book.author) - \(book.title)" : book.title))
             }
-            path.append(Naming.clean(Prefs.nameWithAuthor && !book.author.isEmpty ? "\(book.author) - \(book.title)" : book.title))
         }
         update(id) { $0.stage = .copy; $0.progress = 0 }
-        try await Tablet.shared.send(files, to: path) { p in Task { @MainActor in if self.jobs.first(where: { $0.id == id })?.stage == .copy { self.update(id) { $0.progress = p } } } }
+        let send = files, dest = path
+        let progress: @Sendable (Double) -> Void = { v in Task { @MainActor in Store.shared.progressCopy(id, v) } }
+        try await DeviceIO.run {
+            guard let t = DeviceMonitor.transport(r) else { throw TransportError.gone }
+            try t.put(send, in: dest, progress: progress)
+        }
+        let last = files[0].name
+        update(id) { $0.finalURL = URL(fileURLWithPath: "/" + last) }
     }
+
+    func progressCopy(_ id: UUID, _ v: Double) { if jobs.first(where: { $0.id == id })?.stage == .copy { update(id) { $0.progress = v } } }
 
     private func run(_ job: Job) async {
         let id = job.id
@@ -278,59 +308,64 @@ extension Store {
         do {
             var files = job.book.files
             if job.book.lazyFiles { files = try await Providers.provider(job.book.source).files(for: job.book) }
-            guard let opt = Self.pick(files, for: job.dest) else { throw JobError.noFile }
+            var profile: Profile?
+            if case .device(let rid) = job.dest {
+                guard let r = DeviceMonitor.shared.reader(rid), r.state == .ready else { throw JobError.noDevice }
+                profile = r.profile
+            }
+            guard let opt = Self.pick(files, for: profile) else { throw job.book.kind == .audio ? JobError.noAudio : JobError.noFile }
             update(id) { $0.stage = .download }
             var file: URL
-            if opt.url.isFileURL {   // fichier déjà téléchargé depuis la boutique
+            if let local = opt.url.isFileURL ? opt.url : fetched[opt.url], FileManager.default.fileExists(atPath: local.path) {   // boutique, ou déjà téléchargé
                 let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + opt.ext)
-                try FileManager.default.copyItem(at: opt.url, to: copy)
+                try FileManager.default.copyItem(at: local, to: copy)
                 file = copy
-            } else if opt.parts.isEmpty {
-                file = try await Downloader.shared.download(opt.url, ext: opt.ext) { p in Task { @MainActor in self.update(id) { $0.progress = p } } }
             } else {
-                file = try await buildComic(opt.parts, id: id, temps: &temps)
+                if opt.parts.isEmpty {
+                    file = try await Downloader.shared.download(opt.url, ext: opt.ext) { p in Task { @MainActor in self.update(id) { $0.progress = p } } }
+                } else {
+                    file = try await buildComic(opt.parts, id: id, temps: &temps)
+                }
+                if jobs.contains(where: { $0.id != id && $0.stage == .waiting && $0.book.id == job.book.id }) {
+                    let keep = FileManager.default.temporaryDirectory.appendingPathComponent("keep-" + UUID().uuidString + "." + opt.ext)
+                    try? FileManager.default.copyItem(at: file, to: keep)
+                    fetched[opt.url] = keep
+                }
             }
             temps.append(file)
-            if opt.ext == "epub" || opt.ext == "cbz" || opt.ext == "zip" || opt.ext == "cbr" {
+            if ["epub", "cbz", "zip"].contains(opt.ext) {
                 let head = try FileHandle(forReadingFrom: file).read(upToCount: 4) ?? Data()
-                if opt.ext != "cbr", head.prefix(2) != Data("PK".utf8) { throw JobError.badFile }
+                if head.prefix(2) != Data("PK".utf8) { throw JobError.badFile }
             }
-            var ext = opt.ext
-            if job.dest == .kobo, opt.ext == "epub", Prefs.kepub, Kepubify.path != nil {
-                update(id) { $0.stage = .convert; $0.progress = 0 }
-                file = try await Kepubify.convert(file); temps.append(file); ext = "kepub.epub"
-            }
-            if job.dest == .kobo, job.book.kind == .audio, opt.ext == "zip" {
-                update(id) { $0.stage = .convert; $0.progress = 0.5 }
-                let source = file
-                file = try await Task.detached { try Store.flatAudioZip(source) }.value; temps.append(file); ext = "mp3z"
-            }
-            if job.dest == .tablet {
-                try await sendToTablet(file, ext: ext, job: job, temps: &temps)
-                update(id) { $0.stage = .done; $0.progress = 1 }
-                DeviceMonitor.shared.refreshTablet(rescan: true)
-                return
-            }
-            update(id) { $0.stage = .copy; $0.progress = 0.5 }
-            let folder = try destinationFolder(job.dest, job.book)
-            let name = Naming.fileName(job.book, ext: ext)
-            let target = folder.appendingPathComponent(ext == "mp3z" ? Naming.ascii(name) : name)
-            do {
+            switch job.dest {
+            case .device(let rid):
+                try await sendToDevice(file, ext: opt.ext, job: job, reader: rid, temps: &temps)
+            case .wifi:
+                update(id) { $0.stage = .copy; $0.progress = 0.5 }
+                try Share.shared.add(file, ext: opt.ext, book: job.book)
+            case .drive:
+                update(id) { $0.stage = .copy; $0.progress = 0.5 }
+                let target = try driveFolder(job.book).appendingPathComponent(Naming.fileName(job.book, ext: opt.ext))
                 let from = file
-                try await Task.detached {   // un livre audio pèse lourd : copie hors du fil principal
-                    if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
-                    try FileManager.default.copyItem(at: from, to: target)
-                }.value
-            } catch { throw JobError.copy(error.localizedDescription) }
-            let a = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int64) ?? 0
-            let b = (try? FileManager.default.attributesOfItem(atPath: target.path)[.size] as? Int64) ?? -1
-            guard a == b else { throw JobError.copy(L.t("err.size")) }
-            update(id) { $0.stage = .done; $0.progress = 1; $0.finalURL = target }
+                do {
+                    try await Task.detached {   // un livre audio pèse lourd : copie hors du fil principal
+                        if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
+                        try FileManager.default.copyItem(at: from, to: target)
+                    }.value
+                } catch { throw JobError.copy(error.localizedDescription) }
+                update(id) { $0.finalURL = target }
+            }
+            update(id) { $0.stage = .done; $0.progress = 1 }
         } catch {
             update(id) { $0.stage = .failed; $0.error = error.localizedDescription }
         }
-        let koboLeft = jobs.contains { $0.dest == .kobo && $0.stage.rawValue < Stage.done.rawValue }
-        if job.dest == .kobo, Prefs.ejectAfter, !koboLeft, jobs.contains(where: { $0.dest == .kobo && $0.stage == .done }) { DeviceMonitor.shared.eject() }
+        if case .device(let rid) = job.dest {
+            let left = jobs.contains { $0.dest == job.dest && $0.stage.rawValue < Stage.done.rawValue }
+            if !left {
+                DeviceMonitor.shared.rescan(rid)
+                if Prefs.ejectAfter, jobs.contains(where: { $0.dest == job.dest && $0.stage == .done }) { DeviceMonitor.shared.eject(rid) }
+            }
+        }
         DeviceMonitor.shared.refresh()
     }
 }

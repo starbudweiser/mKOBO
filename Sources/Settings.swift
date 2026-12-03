@@ -56,6 +56,7 @@ struct SettingsView: View {
                         Toggle("", isOn: Kepubify.path == nil ? .constant(false) : $kepub).labelsHidden().toggleStyle(.switch).disabled(Kepubify.path == nil)
                     }
                     row(L.t("settings.eject")) { Toggle("", isOn: $eject).labelsHidden().toggleStyle(.switch) }
+                    row(L.t("comp.title"), note: L.t("comp.help")) { Button(L.t("comp.open")) { AppDelegate.shared?.showMain(); Components.shared.open(for: nil) }.buttonStyle(PillButtonStyle(height: 28)) }
                 }
                 group(L.t("settings.tablet")) {
                     row(L.t("settings.tabletFolder"), note: L.t("settings.tabletHelp")) {

@@ -86,9 +86,9 @@ final class Presence: NSObject {
         func add(_ title: String, _ sel: Selector, enabled: Bool = true) { let i = NSMenuItem(title: title, action: sel, keyEquivalent: ""); i.target = self; i.isEnabled = enabled; m.addItem(i) }
         add(L.t("menu.open"), #selector(openMain))
         m.addItem(.separator())
-        let dev = DeviceMonitor.shared.device
-        add(dev.map { L.t("status.koboOn", $0.model) } ?? L.t("pill.koboOff"), #selector(openMain), enabled: false)
-        if let t = DeviceMonitor.shared.tabletDevice { add(L.t("status.koboOn", t.model), #selector(openMain), enabled: false) }
+        let ready = DeviceMonitor.shared.ready
+        if ready.isEmpty { add(L.t("pill.noDevice"), #selector(openMain), enabled: false) }
+        for r in ready { add(L.t("status.koboOn", r.name), #selector(openMain), enabled: false) }
         let active = Store.shared.jobs.filter { $0.stage.rawValue < Stage.done.rawValue }.count
         if active > 0 { add(L.t("nav.jobs") + " · \(active)", #selector(openJobs)) }
         m.addItem(.separator())
