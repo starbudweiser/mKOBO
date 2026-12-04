@@ -13,7 +13,7 @@ NOTES="${1:-mKOBO $VERSION}"
 
 VERSION="$VERSION" NO_INSTALL=1 ./build_app.sh
 rm -rf "$DIST"; mkdir -p "$DIST"
-DIST="$DIST" /Volumes/SKYRIM/TOOLS/MAC/_tools/notarize_app.sh mKOBO.app
+DIST="$DIST" "/Volumes/OWC 6To/TAF/DEV/_TOOLS/notarize_app.sh" mKOBO.app
 ASSET="mKOBO-$VERSION-macOS-arm64.zip"
 mv "$DIST/mKOBO.zip" "$DIST/$ASSET"
 (cd "$DIST" && shasum -a 256 "$ASSET" > "$ASSET.sha256")

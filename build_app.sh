@@ -15,7 +15,7 @@ DEST="${MKOBO_INSTALL_DIR:-$HOME/Applications/Applications Personnelles}"
 [ -f "$TOOLS/DESIGN/Socle/swift/Socle.swift" ] && cp "$TOOLS/DESIGN/Socle/swift/Socle.swift" Sources/Socle.swift
 [ -f "$TOOLS/DESIGN/Socle/swift/FlatRoundSheet.swift" ] && cp "$TOOLS/DESIGN/Socle/swift/FlatRoundSheet.swift" Sources/FlatRoundSheet.swift
 [ -f "$TOOLS/DESIGN/Socle/swift/InterfaceZoom.swift" ] && cp "$TOOLS/DESIGN/Socle/swift/InterfaceZoom.swift" Sources/InterfaceZoom.swift
-for f in Updater.swift UpdaterView.swift; do [ -f "$TOOLS/MAC/_tools/shared/$f" ] && cp "$TOOLS/MAC/_tools/shared/$f" Sources/$f; done
+for f in Updater.swift UpdaterView.swift; do [ -f "/Volumes/OWC 6To/TAF/DEV/_TOOLS/shared/$f" ] && cp "/Volumes/OWC 6To/TAF/DEV/_TOOLS/shared/$f" Sources/$f; done
 [ -f assets/mKOBO.icns ] || ./assets/make_icon.sh
 ./tools/build_libs.sh   # libusb et libmtp (transfert vers la tablette), compilées une fois
 
@@ -37,7 +37,7 @@ for l in Resources/*.lproj; do cp -R "$l" "$APP/Contents/Resources/"; done
 [ -f Resources/kepubify ] && cp Resources/kepubify "$APP/Contents/Resources/kepubify"
 rm -rf build
 
-SIGN="$TOOLS/MAC/_tools/sign_app.sh"
+SIGN="/Volumes/OWC 6To/TAF/DEV/_TOOLS/sign_app.sh"
 if [ -x "$SIGN" ]; then "$SIGN" "$APP"; else codesign --force --deep -s - "$APP"; fi
 echo "OK : $APP"
 
