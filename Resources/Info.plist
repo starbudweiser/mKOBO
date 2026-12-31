@@ -6,6 +6,7 @@
 	<key>CFBundleDisplayName</key><string>__NAME__</string>
 	<key>CFBundleExecutable</key><string>mKOBO</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>CFBundleIconName</key><string>AppIcon</string>
 	<key>CFBundleIdentifier</key><string>__ID__</string>
 	<key>CFBundleLocalizations</key><array><string>fr</string><string>en</string><string>es</string><string>it</string></array>
 	<key>CFBundleName</key><string>__NAME__</string>

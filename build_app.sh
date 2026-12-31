@@ -30,6 +30,9 @@ if [ ${#ARCHS[@]} -gt 1 ]; then lipo -create build/mKOBO-arm64 build/mKOBO-x86_6
 
 sed -e "s/__ID__/$ID/g" -e "s/__NAME__/$NAME/g" -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD__/$BUILD/g" Resources/Info.plist > "$APP/Contents/Info.plist"
 cp assets/mKOBO.icns "$APP/Contents/Resources/AppIcon.icns"
+# Le catalogue garde le fond coloré quand macOS affiche les icônes en sombre (l'icns seul passe au noir).
+[ -f assets/compile/Assets.car ] || ./assets/make_car.sh
+cp assets/compile/Assets.car "$APP/Contents/Resources/"
 cp vendor/lib/*.dylib "$APP/Contents/Frameworks/"
 cp vendor/licenses/*.txt "$APP/Contents/Resources/"
 cp -R Resources/fonts "$APP/Contents/Resources/"
